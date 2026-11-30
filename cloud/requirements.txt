@@ -25,5 +25,5 @@ unidic-lite>=1.0.8
 # YouTube Profile Builder & Gemini
 google-genai>=3.0.0
 yt-dlp>=2025.1.0
-cryptography>=42.0.0
+cryptography>=50.0.2
 
