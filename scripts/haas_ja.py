@@ -1,11 +1,12 @@
 """
 scripts/haas_ja.py
-Haas-ja-v1.0 (Japanese ASR) on the CPU through ONNX Runtime.
+Haas-ja-v1.0-dialogue (Japanese ASR) on the CPU through ONNX Runtime.
 
-The official release needs Linux, NeMo, and CUDA, so this uses the unofficial quantized
-ONNX export (Sanami/haas-ja-onnx, Apache-2.0). Pre- and post-processing follow its
-published specification. The object mirrors the part of sherpa_onnx.OfflineRecognizer
-that asr_engine uses.
+The official release (dena-ai/Haas-ja-v1.0-dialogue) needs Linux, NeMo, and CUDA,
+so this uses the unofficial quantized ONNX export
+(tyapa/Haas-ja-v1.0-dialogue-ONNX, using the Sanami/haas-ja-onnx layout, Apache-2.0).
+Pre- and post-processing follow its published specification. The object mirrors the
+part of sherpa_onnx.OfflineRecognizer that asr_engine uses.
 """
 
 from __future__ import annotations

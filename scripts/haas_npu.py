@@ -1,6 +1,6 @@
 """
 scripts/haas_npu.py
-Haas-ja-v1.0 (Japanese ASR) with the encoder on the Intel NPU through OpenVINO.
+Haas-ja-v1.0-dialogue (Japanese ASR) with the encoder on the Intel NPU through OpenVINO.
 
 The small decoder stays on the CPU. The NPU returns wrong results for the dynamically
 quantized export that the CPU mode uses, so this uses the weight-only export (int8wo).
@@ -33,11 +33,21 @@ except ImportError:
 logger = logging.getLogger("haas_npu")
 
 FRAMES = 1328
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 BLOB_FILENAME = f"encoder_{FRAMES}.blob"
 MARKER_FILENAME = "ready.json"
 # On _check_input(), a working encoder scored 0.94 against the CPU and a broken one 0.32.
 MIN_AGREEMENT = 0.8
+
+
+def _model_revision(model_dir: str | None) -> str | None:
+    if not model_dir:
+        return None
+    try:
+        with open(os.path.join(model_dir, ".hayamimi_revision"), encoding="utf-8") as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
 
 
 def _fingerprint(core) -> dict:
@@ -46,13 +56,17 @@ def _fingerprint(core) -> dict:
     return {"format": FORMAT_VERSION, "openvino": ov.__version__, "driver": str(core.get_property("NPU", "NPU_DRIVER_VERSION")), "frames": FRAMES}
 
 
-def is_prepared(out_dir: str) -> bool:
+def is_prepared(out_dir: str, model_dir: str | None = None) -> bool:
     import openvino as ov
 
     try:
         with open(os.path.join(out_dir, MARKER_FILENAME), encoding="utf-8") as f:
             marker = json.load(f)
-        return marker == _fingerprint(ov.Core()) and os.path.isfile(os.path.join(out_dir, BLOB_FILENAME))
+        expected = _fingerprint(ov.Core())
+        rev = _model_revision(model_dir)
+        if rev is not None:
+            expected["model_revision"] = rev
+        return marker == expected and os.path.isfile(os.path.join(out_dir, BLOB_FILENAME))
     except (OSError, ValueError, RuntimeError):
         return False
 
@@ -111,8 +125,12 @@ def prepare(model_dir: str, out_dir: str) -> None:
     with open(blob + ".tmp", "wb") as f:
         f.write(compiled.export_model().getvalue())
     os.replace(blob + ".tmp", blob)
+    fp = _fingerprint(core)
+    rev = _model_revision(model_dir)
+    if rev is not None:
+        fp["model_revision"] = rev
     with open(marker, "w", encoding="utf-8") as f:
-        json.dump(_fingerprint(core), f)
+        json.dump(fp, f)
 
 
 def prepare_in_subprocess(model_dir: str, out_dir: str, timeout_sec: float = 900.0) -> bool:

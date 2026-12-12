@@ -310,43 +310,67 @@ import model_pins  # noqa: E402
 _HAAS_PIN = model_pins.load_pins()["haas-ja-onnx"]
 HAAS_JA_REPO = f"https://huggingface.co/{_HAAS_PIN['repo']}/resolve/{_HAAS_PIN['revision']}"
 HAAS_JA_FILES = {
-    "int8dyn_mm/encoder.onnx": "c7b06fc8c46a6f81c19042c951c044f328b146e98bff7ec8b597ce5054ab4d21",
-    "int8dyn_mm/encoder.onnx.data": "7f685192e80f31896df46a6230a0d7a2fd3e77eeaa452f5b84c4956383f32301",
-    "int8dyn_mm/decoder_joint.onnx": "f98b6a11912296d7939825cd72ce599fbdcbdbb8f9bf01085aa2c60c37bd0d76",
-    "int8dyn_mm/decoder_joint.onnx.data": "fd6e3e4431a3d4aa6264a20376f9e1da7f8667b7817b7ea6edc0ec8de2b7928c",
+    "int8dyn_mm/encoder.onnx": "2538de5839c20933371332a1da21a447eb79d164b9e1fd91aeb2cd4b58844802",
+    "int8dyn_mm/encoder.onnx.data": "19ed98281ff98203d5a51520c919bd397bbd4094a01936a8be701472736e86d6",
+    "int8dyn_mm/decoder_joint.onnx": "1e72bf7c51157ca48b04e651976ad1478ac17a839b1b4d74a9fe0aef8a39cae3",
+    "int8dyn_mm/decoder_joint.onnx.data": "d57f730b1b116fb88d1ad9d3011af5df115533e15f2b4b57fd3cf5228a8499fe",
 }
 
 
 # The NPU returns wrong results for the dynamically quantized encoder, so it uses the weight-only one.
 HAAS_JA_NPU_FILES = {
-    "int8wo/encoder.onnx": "07bb5f0044acdc675e9d6cab3cdd9e8dee665d354d7631b1121427af8298e215",
-    "int8wo/encoder.onnx.data": "93776d939f8b87a6a50b38f9bb43ea83548144b12064b42a41ab4c8775514c75",
+    "int8wo/encoder.onnx": "f09d933ca4417eb377c586448045d26c5f4bc3571481fdba1ca67738b5c6b6f6",
+    "int8wo/encoder.onnx.data": "308d7496168dc1a18937fd18d65e252c5784870cae8774c31c6c065962531e32",
     "int8dyn_mm/decoder_joint.onnx": HAAS_JA_FILES["int8dyn_mm/decoder_joint.onnx"],
     "int8dyn_mm/decoder_joint.onnx.data": HAAS_JA_FILES["int8dyn_mm/decoder_joint.onnx.data"],
 }
 
 
-def download_haas_ja(folder: str = "haas-ja-onnx-int8dyn_mm", files: dict = HAAS_JA_FILES) -> None:
-    """Haas-ja-v1.0 quantized ONNX (unofficial export, Apache-2.0), pinned and hash-checked."""
+def _sha256_file(path: str) -> str:
     import hashlib
 
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def download_haas_ja(folder: str = "haas-ja-onnx-int8dyn_mm", files: dict | None = None) -> None:
+    """Haas-ja-v1.0-dialogue quantized ONNX (unofficial export, Apache-2.0), pinned and hash-checked."""
+    if files is None:
+        files = HAAS_JA_FILES
     dest = os.path.join(MODELS_DIR, folder)
     os.makedirs(dest, exist_ok=True)
+    target_rev = _HAAS_PIN["revision"]
+    needs_meta_refresh = model_pins.read_marker(dest) != target_rev
+    updated_any = False
+
     for remote, expected in files.items():
-        path = os.path.join(dest, os.path.basename(remote))
-        if not os.path.exists(path):
-            download_file(f"{HAAS_JA_REPO}/{remote}", path, f"Haas-ja {os.path.basename(remote)}")
-        digest = hashlib.sha256()
-        with open(path, "rb") as f:
-            for block in iter(lambda: f.read(1 << 20), b""):
-                digest.update(block)
-        if digest.hexdigest() != expected:
+        name = os.path.basename(remote)
+        path = os.path.join(dest, name)
+        if os.path.exists(path) and _sha256_file(path) == expected:
+            print(f"[skip] Haas-ja {name} (sha256 verified)")
+            continue
+        if os.path.exists(path):
+            print(f"[upd ] Haas-ja {name} (replacing outdated or corrupted file)")
+        else:
+            print(f"[get ] Haas-ja {name}")
+        _download_to(f"{HAAS_JA_REPO}/{remote}", path)
+        if _sha256_file(path) != expected:
             os.remove(path)
             raise RuntimeError(f"Haas-ja hash mismatch: {remote}")
+        updated_any = True
+
     for name in ("tokenizer.model", "NOTICE", "LICENSE"):
         path = os.path.join(dest, name)
-        if not os.path.exists(path):
-            download_file(f"{HAAS_JA_REPO}/{name}", path, f"Haas-ja {name}")
+        if needs_meta_refresh or updated_any or not os.path.exists(path) or os.path.getsize(path) == 0:
+            print(f"[get ] Haas-ja {name}")
+            _download_to(f"{HAAS_JA_REPO}/{name}", path)
+        else:
+            print(f"[skip] Haas-ja {name} (already present)")
+
+    model_pins.write_marker(dest, target_rev)
 
 
 def download_opt_ins(args) -> None:
@@ -483,10 +507,10 @@ def main():
                           "--minimal or the default set -- en stays on v3 unless you "
                           "both download this and pass --en-tier v2.")
     ap.add_argument("--haas-ja", action="store_true",
-                    help="also download the Haas-ja-v1.0 tier (~900MB), the Japanese default in CPU "
+                    help="also download the Haas-ja-v1.0-dialogue tier (~860MB), the Japanese default in CPU "
                          "mode. The launcher fetches it when starting in CPU mode.")
     ap.add_argument("--haas-ja-npu", action="store_true",
-                    help="also download the Haas-ja-v1.0 tier for the Intel NPU (~630MB), the Japanese "
+                    help="also download the Haas-ja-v1.0-dialogue tier for the Intel NPU (~640MB), the Japanese "
                          "default in NPU mode. The launcher fetches it when starting in NPU mode.")
     ap.add_argument("--punct-4class", action="store_true",
                      help="also download the opt-in 4-class ja punctuation model "

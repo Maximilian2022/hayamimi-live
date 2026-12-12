@@ -120,3 +120,43 @@ def test_minimal_with_punct_4class_downloads_it(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["download_models.py", "--minimal", "--punct-4class"])
     download_models.main()
     assert ("oboroge0/hayamimi-punct-ja-4class", "punct-ja-4class-permissive") in hf_calls
+
+
+def test_download_haas_ja_upgrades_stale_files_and_skips_current(tmp_path, monkeypatch):
+    """Existing outdated/corrupted files are replaced instead of crashing with hash mismatch."""
+    import hashlib
+
+    models = tmp_path / "models"
+    models.mkdir()
+    monkeypatch.setattr(download_models, "MODELS_DIR", str(models))
+
+    new_enc = b"new-encoder-bytes"
+    new_hash = hashlib.sha256(new_enc).hexdigest()
+    monkeypatch.setattr(download_models, "HAAS_JA_FILES", {"int8dyn_mm/encoder.onnx": new_hash})
+    monkeypatch.setattr(download_models, "HAAS_JA_REPO", "https://example.invalid/repo")
+
+    dest = models / "haas-ja-onnx-int8dyn_mm"
+    dest.mkdir()
+    (dest / "encoder.onnx").write_bytes(b"old-sanami-bytes")
+    (dest / "NOTICE").write_bytes(b"old-notice")
+
+    fetches = []
+
+    def fake_download(url, out_path):
+        fetches.append(os.path.basename(out_path))
+        data = new_enc if url.endswith("encoder.onnx") else b"meta-" + os.path.basename(out_path).encode()
+        with open(out_path, "wb") as f:
+            f.write(data)
+
+    monkeypatch.setattr(download_models, "_download_to", fake_download)
+
+    download_models.download_haas_ja()
+    assert fetches == ["encoder.onnx", "tokenizer.model", "NOTICE", "LICENSE"]
+    assert (dest / "encoder.onnx").read_bytes() == new_enc
+    assert (dest / "NOTICE").read_bytes() == b"meta-NOTICE"
+    assert (dest / ".hayamimi_revision").read_text(encoding="utf-8") == download_models._HAAS_PIN["revision"]
+
+    fetches.clear()
+    download_models.download_haas_ja()
+    assert fetches == []
+

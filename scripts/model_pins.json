@@ -58,11 +58,11 @@
       "test": "manual"
     },
     "haas-ja-onnx": {
-      "repo": "Sanami/haas-ja-onnx",
-      "revision": "354baedfd9612b00e74cc1ae87dff7f2c558db6f",
+      "repo": "tyapa/Haas-ja-v1.0-dialogue-ONNX",
+      "revision": "9e84cb8adb545a0d229fcc3ed6b4bf34cc4cda9f",
       "dest": null,
       "test": "manual",
-      "note": "Files are also sha256-pinned in download_models.py (HAAS_JA_FILES); update both together."
+      "note": "Files are also sha256-pinned in download_models.py (HAAS_JA_FILES / HAAS_JA_NPU_FILES); update both together."
     }
   }
 }

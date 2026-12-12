@@ -17,11 +17,12 @@ if [ ! -d "$REAZON_DIR" ] || [ ! -f "$VAD_FILE" ]; then
     echo "[entrypoint] コアモデル準備完了。"
 fi
 
-# 2. 日本語 高精度 ASR モデル (Haas-ja-v1.0 INT8 約900MB)
-if [ ! -d "$HAAS_DIR" ] || [ ! -f "$HAAS_DIR/encoder.onnx" ]; then
-    echo "[entrypoint] Haas-ja-v1.0 モデル (約900MB) をダウンロード中..."
-    python scripts/download_models.py --haas-ja
-    echo "[entrypoint] Haas-ja-v1.0 準備完了。"
+# 2. 日本語 高精度 ASR モデル (Haas-ja-v1.0-dialogue INT8 約860MB)
+HAAS_PIN_REV=$(python -c "import json; print(json.load(open('scripts/model_pins.json'))['models']['haas-ja-onnx']['revision'])" 2>/dev/null || echo "")
+if [ ! -d "$HAAS_DIR" ] || [ ! -f "$HAAS_DIR/encoder.onnx" ] || [ ! -f "$HAAS_DIR/.hayamimi_revision" ] || { [ -n "$HAAS_PIN_REV" ] && [ "$(cat "$HAAS_DIR/.hayamimi_revision" 2>/dev/null)" != "$HAAS_PIN_REV" ]; }; then
+    echo "[entrypoint] Haas-ja-v1.0-dialogue モデル (約860MB) をダウンロード/更新中..."
+    python scripts/download_models.py --minimal --haas-ja
+    echo "[entrypoint] Haas-ja-v1.0-dialogue 準備完了。"
 fi
 
 # 3. ローカル翻訳モデル (FuguMT & M2M-100)

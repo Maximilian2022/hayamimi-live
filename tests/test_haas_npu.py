@@ -47,6 +47,16 @@ def test_prepared_marker_must_match_this_environment(tmp_path):
         (tmp_path / hn.MARKER_FILENAME).write_text(json.dumps({"format": hn.FORMAT_VERSION, "driver": "new"}), encoding="utf-8")
         assert hn.is_prepared(str(tmp_path)) is True
 
+        model_dir = tmp_path / "model"
+        model_dir.mkdir()
+        (model_dir / ".hayamimi_revision").write_text("rev-new", encoding="utf-8")
+        assert hn.is_prepared(str(tmp_path), str(model_dir)) is False
+        (tmp_path / hn.MARKER_FILENAME).write_text(
+            json.dumps({"format": hn.FORMAT_VERSION, "driver": "new", "model_revision": "rev-new"}),
+            encoding="utf-8",
+        )
+        assert hn.is_prepared(str(tmp_path), str(model_dir)) is True
+
 
 def test_failed_child_reports_false():
     with patch.object(hn.subprocess, "run", return_value=MagicMock(returncode=3, stderr="boom")):

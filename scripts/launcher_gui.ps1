@@ -733,6 +733,52 @@ function Test-ModelsReady {
            (Test-Path $punct4Key) -and ((Get-Item $punct4Key -Force).Length -gt 0)
 }
 
+function Ensure-HaasJaModel {
+    param(
+        [string]$VenvPython,
+        [string]$Folder,
+        [long]$MinDataBytes,
+        [string]$Flag,
+        [string]$SizeLabel
+    )
+    $modelDir = Join-Path $ProjectRoot ("models\" + $Folder)
+    $dataFile = Join-Path $modelDir "encoder.onnx.data"
+    $markerFile = Join-Path $modelDir ".hayamimi_revision"
+
+    $expectedRev = $null
+    $pinState = Get-ModelPinStates | Where-Object { $_.Key -eq "haas-ja-onnx" } | Select-Object -First 1
+    if ($pinState) { $expectedRev = $pinState.Pin }
+
+    $currentRev = $null
+    if (Test-Path $markerFile) {
+        try { $currentRev = (Get-Content -Path $markerFile -Raw -Encoding UTF8).Trim() } catch {}
+    }
+
+    $needsDownload = (-not (Test-Path $dataFile)) -or ((Get-Item $dataFile -ErrorAction SilentlyContinue).Length -lt $MinDataBytes) -or ($expectedRev -and ($currentRev -ne $expectedRev))
+    if (-not $needsDownload) { return }
+
+    if ((Test-Path $dataFile) -and $expectedRev -and ($currentRev -ne $expectedRev)) {
+        Write-AppLog "Haas-Ja モデルを最新版に更新しています ($SizeLabel)..." "INFO"
+    } else {
+        Write-AppLog "Haas-Ja モデルを準備しています ($SizeLabel)..." "INFO"
+    }
+    $dlScript = Join-Path $ProjectRoot "scripts\download_models.py"
+    if (Test-Path $dlScript) {
+        $pinfoDl = [System.Diagnostics.ProcessStartInfo]::new()
+        $pinfoDl.FileName = $VenvPython
+        $pinfoDl.Arguments = "-B `"$dlScript`" --minimal $Flag"
+        $pinfoDl.WorkingDirectory = $ProjectRoot
+        $pinfoDl.RedirectStandardOutput = $true
+        $pinfoDl.RedirectStandardError = $true
+        $pinfoDl.UseShellExecute = $false
+        $pinfoDl.CreateNoWindow = $true
+        $pinfoDl.Environment["PYTHONDONTWRITEBYTECODE"] = "1"
+        $procDl = [System.Diagnostics.Process]::Start($pinfoDl)
+        Wait-ProcessWithUiPump -Proc $procDl -LogPrefix "[Haas-Ja取得]"
+        Protect-ModelFiles
+    }
+}
+
 # --- 案3: 自律セルフヒーリング (モデル実体サイズ検証 & 自動修復) ---
 function Ensure-ModelsIntegrity {
     <#
@@ -3280,52 +3326,16 @@ function Start-PythonVenvApp {
         $devEnv = "npu"
         $deviceOptArg = "--device npu"
 
-        # NPU モード時: Haas-Ja モデルの存在確認 & 自動ダウンロード (約630MB)。失敗時は ReazonSpeech で動作する
-        $haasNpuData = Join-Path $ProjectRoot "models\haas-ja-onnx-npu\encoder.onnx.data"
-        if (-not (Test-Path $haasNpuData) -or (Get-Item $haasNpuData -ErrorAction SilentlyContinue).Length -lt 500000000) {
-            Write-AppLog "Haas-Ja モデルを準備しています (約630MB)..." "INFO"
-            $dlScript = Join-Path $ProjectRoot "scripts\download_models.py"
-            if (Test-Path $dlScript) {
-                $pinfoDl = [System.Diagnostics.ProcessStartInfo]::new()
-                $pinfoDl.FileName = $venvPython
-                $pinfoDl.Arguments = "-B `"$dlScript`" --minimal --haas-ja-npu"
-                $pinfoDl.WorkingDirectory = $ProjectRoot
-                $pinfoDl.RedirectStandardOutput = $true
-                $pinfoDl.RedirectStandardError = $true
-                $pinfoDl.UseShellExecute = $false
-                $pinfoDl.CreateNoWindow = $true
-                $pinfoDl.Environment["PYTHONDONTWRITEBYTECODE"] = "1"
-                $procDl = [System.Diagnostics.Process]::Start($pinfoDl)
-                Wait-ProcessWithUiPump -Proc $procDl -LogPrefix "[Haas-Ja取得]"
-                Protect-ModelFiles
-            }
-        }
+        # NPU モード時: Haas-Ja モデルの存在・リビジョン確認 & 自動取得/更新 (約640MB)。失敗時は ReazonSpeech で動作する
+        Ensure-HaasJaModel -VenvPython $venvPython -Folder "haas-ja-onnx-npu" -MinDataBytes 500000000 -Flag "--haas-ja-npu" -SizeLabel "約640MB"
         Write-AppLog "推論デバイス: NPU 起動 (実験的) ($($script:NpuName) / Haas-Ja。準備が終わるまでは ReazonSpeech で動作します)" "INFO"
     } else {
         $devEnv = "cpu"
         $deviceOptArg = "--device cpu"
         Write-AppLog "推論デバイス: CPU 起動 (Haas-Ja / ゲーム・配信優先)" "INFO"
 
-        # CPU モード時: Haas-Ja モデルの存在確認 & 自動ダウンロード (約900MB)。失敗時は ReazonSpeech で動作する
-        $haasData = Join-Path $ProjectRoot "models\haas-ja-onnx-int8dyn_mm\encoder.onnx.data"
-        if (-not (Test-Path $haasData) -or (Get-Item $haasData -ErrorAction SilentlyContinue).Length -lt 800000000) {
-            Write-AppLog "Haas-Ja モデルを準備しています (約900MB)..." "INFO"
-            $dlScript = Join-Path $ProjectRoot "scripts\download_models.py"
-            if (Test-Path $dlScript) {
-                $pinfoDl = [System.Diagnostics.ProcessStartInfo]::new()
-                $pinfoDl.FileName = $venvPython
-                $pinfoDl.Arguments = "-B `"$dlScript`" --minimal --haas-ja"
-                $pinfoDl.WorkingDirectory = $ProjectRoot
-                $pinfoDl.RedirectStandardOutput = $true
-                $pinfoDl.RedirectStandardError = $true
-                $pinfoDl.UseShellExecute = $false
-                $pinfoDl.CreateNoWindow = $true
-                $pinfoDl.Environment["PYTHONDONTWRITEBYTECODE"] = "1"
-                $procDl = [System.Diagnostics.Process]::Start($pinfoDl)
-                Wait-ProcessWithUiPump -Proc $procDl -LogPrefix "[Haas-Ja取得]"
-                Protect-ModelFiles
-            }
-        }
+        # CPU モード時: Haas-Ja モデルの存在・リビジョン確認 & 自動取得/更新 (約860MB)。失敗時は ReazonSpeech で動作する
+        Ensure-HaasJaModel -VenvPython $venvPython -Folder "haas-ja-onnx-int8dyn_mm" -MinDataBytes 800000000 -Flag "--haas-ja" -SizeLabel "約860MB"
     }
 
     $cmdArgs = "/s /c `"chcp 65001 >nul && `"$venvPython`" -B `"$transScript`" --input ws --serve 8833 --ws-host 0.0.0.0 --ws-port 8766 --punct-model 4class $engineArg $deviceOptArg >> `"$script:PythonLogFile`" 2>&1`""

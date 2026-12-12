@@ -1299,7 +1299,7 @@ class RoutedASR:
             self._warn_npu("NPU が見つからないため ReazonSpeech で認識します。")
             raise RuntimeError("no NPU")
         out_dir = _haas_npu_output_dir()
-        if npu.is_prepared(out_dir):
+        if npu.is_prepared(out_dir, HAAS_NPU_DIR):
             rec = npu.HaasNpuRecognizer(HAAS_NPU_DIR, out_dir)
             self.device_name = "NPU"
             return rec
