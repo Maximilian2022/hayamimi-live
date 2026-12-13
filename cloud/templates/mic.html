@@ -862,11 +862,11 @@
         <div class="form-group">
           <label for="cfg-lang">認識モデル・言語モード:</label>
           <select id="cfg-lang" onchange="saveAsrSettings()">
-            <option value="ja-haas" {% if settings.lang == 'ja-haas' %}selected{% endif %}>🇯🇵 日本語（Haas-ja-v1.0 / 推奨・自然な会話・配信向け）</option>
+            <option value="ja-haas" {% if settings.lang == 'ja-haas' %}selected{% endif %}>🇯🇵 日本語（Haas-ja-v1.0-dialogue / 推奨・自然な会話・配信向け）</option>
             <option value="ja" {% if settings.lang == 'ja' %}selected{% endif %}>🇯🇵 日本語（ReazonSpeech / 超高速・ニュース調）</option>
           </select>
           <div class="desc">
-            ※ <strong>Haas-ja-v1.0</strong> はゲーム実況やくだけた配信音声に極めて強く、<strong>ReazonSpeech</strong> は軽量・ニュース調に最適です。選択した瞬間にサーバー側で切り替わります。
+            ※ <strong>Haas-ja-v1.0-dialogue</strong> はゲーム実況やくだけた配信音声・相槌に極めて強く、雑音への誤認識も抑えます。<strong>ReazonSpeech</strong> は軽量・ニュース調に最適です。選択した瞬間にサーバー側で切り替わります。
           </div>
         </div>
 
@@ -1588,9 +1588,9 @@
           })
         });
         if (res.ok) {
-          showAlert(lang === "ja-haas" ? "Haas-ja-v1.0 に切り替えました" : "ReazonSpeech に切り替えました");
+          showAlert(lang === "ja-haas" ? "Haas-ja-v1.0-dialogue に切り替えました" : "ReazonSpeech に切り替えました");
           // エンジンチップ更新
-          document.getElementById("engine-val").textContent = lang === "ja-haas" ? "Haas-ja-v1.0" : "ReazonSpeech";
+          document.getElementById("engine-val").textContent = lang === "ja-haas" ? "Haas-ja-v1.0-dialogue" : "ReazonSpeech";
         }
       } catch (e) {
         console.error("ASR config save error:", e);
@@ -2046,7 +2046,7 @@
     initMicrophones();
     if (initialSettings) {
       if (initialSettings.lang) document.getElementById("cfg-lang").value = initialSettings.lang;
-      document.getElementById("engine-val").textContent = initialSettings.lang === "ja-haas" ? "Haas-ja-v1.0" : "ReazonSpeech";
+      document.getElementById("engine-val").textContent = initialSettings.lang === "ja-haas" ? "Haas-ja-v1.0-dialogue" : "ReazonSpeech";
       if (initialSettings.trans_target_langs) {
         initialSettings.trans_target_langs.forEach(code => {
           const chk = document.querySelector(`input[name="trans-lang"][value="${code}"]`);

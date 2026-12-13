@@ -22,6 +22,14 @@ if [ ! -d "$MODELS_DIR/mojicast-fugumt-ja-en-ct2" ] || [ ! -d "$MODELS_DIR/mojic
     NEED_DOWNLOAD=1
 fi
 
+# 日本語 高精度 ASR モデル (Haas-ja-v1.0-dialogue INT8 約860MB)
+DOWNLOAD_ARGS+=("--haas-ja")
+HAAS_DIR="$MODELS_DIR/haas-ja-onnx-int8dyn_mm"
+HAAS_PIN_REV=$(python -c "import json; print(json.load(open('scripts/model_pins.json'))['models']['haas-ja-onnx']['revision'])" 2>/dev/null || echo "")
+if [ ! -d "$HAAS_DIR" ] || [ ! -f "$HAAS_DIR/encoder.onnx" ] || [ ! -f "$HAAS_DIR/.hayamimi_revision" ] || { [ -n "$HAAS_PIN_REV" ] && [ "$(cat "$HAAS_DIR/.hayamimi_revision" 2>/dev/null)" != "$HAAS_PIN_REV" ]; }; then
+    NEED_DOWNLOAD=1
+fi
+
 if [[ "$*" == *"--en-tier v2"* ]] || [[ "$*" == *"--en-tier=v2"* ]]; then
     DOWNLOAD_ARGS+=("--en-parakeet-v2")
     if [ ! -d "$MODELS_DIR/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8" ]; then

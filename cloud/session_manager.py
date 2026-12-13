@@ -170,7 +170,7 @@ DEFAULT_OVERLAY_STYLE: Dict[str, Any] = {
 }
 
 DEFAULT_SETTINGS: Dict[str, Any] = {
-    "asr_model": "haas",  # "haas" (Haas-ja-v1.0) or "reazon" (ReazonSpeech)
+    "asr_model": "haas",  # "haas" (Haas-ja-v1.0-dialogue) or "reazon" (ReazonSpeech)
     "lang": "ja-haas",    # "ja-haas" or "ja" (Standalone互換)
     "enable_punct": True,
     "enable_itn": True,

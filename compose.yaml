@@ -16,6 +16,7 @@ services:
       - PYTHONUNBUFFERED=1
     # 必要に応じて追加のASR引数をcommandで指定可能
     # 例: command: ["--translate", "en"]
+    # 例: command: ["--lang", "ja-haas", "--punct-model", "4class"]
     # 例: command: ["--en-tier", "v2", "--punct-model", "4class"]
     command: [ "--en-tier", "v2", "--punct-model", "4class" ]
 

@@ -697,7 +697,7 @@ async def websocket_mic_endpoint(websocket: WebSocket):
 
     # 初期エンジン情報を通知
     asr_model = u_sess.settings.get("asr_model", "haas")
-    model_disp = "Haas-ja-v1.0 (ONNX)" if asr_model == "haas" else "ReazonSpeech (Zipformer)"
+    model_disp = "Haas-ja-v1.0-dialogue (ONNX)" if asr_model == "haas" else "ReazonSpeech (Zipformer)"
     await websocket.send_json({
         "type": "engine_info",
         "engine": asr_model,

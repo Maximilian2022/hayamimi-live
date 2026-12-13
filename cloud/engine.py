@@ -77,7 +77,7 @@ def _find(model_dir: str, pattern: str) -> str:
 
 
 class SharedAsrEngine:
-    """Haas-ja-v1.0 および ReazonSpeech モデルを共有するマルチモデル ASR エンジン"""
+    """Haas-ja-v1.0-dialogue および ReazonSpeech モデルを共有するマルチモデル ASR エンジン"""
 
     def __init__(self, models_dir: str = MODELS_DIR, threads: int = 2):
         self.models_dir = models_dir
@@ -89,7 +89,7 @@ class SharedAsrEngine:
         self._reazon_failed = False
 
     def get_haas_recognizer(self):
-        """Haas-ja-v1.0 (FastConformer TDT INT8) を取得 (遅延ロード)"""
+        """Haas-ja-v1.0-dialogue (FastConformer TDT INT8) を取得 (遅延ロード)"""
         if self._haas_failed:
             return None
         if self.haas_recognizer is None:
@@ -101,14 +101,14 @@ class SharedAsrEngine:
                         self._haas_failed = True
                         return None
                     try:
-                        logger.info("Loading shared Haas-ja-v1.0 model (threads=%d)...", self.threads)
+                        logger.info("Loading shared Haas-ja-v1.0-dialogue model (threads=%d)...", self.threads)
                         t0 = time.perf_counter()
                         try:
                             from haas_ja import HaasJaRecognizer
                         except ImportError:
                             from scripts.haas_ja import HaasJaRecognizer
                         self.haas_recognizer = HaasJaRecognizer(HAAS_DIR, threads=self.threads)
-                        logger.info("✔ Shared Haas-ja-v1.0 model loaded in %.2fs", time.perf_counter() - t0)
+                        logger.info("✔ Shared Haas-ja-v1.0-dialogue model loaded in %.2fs", time.perf_counter() - t0)
                     except Exception as e:
                         logger.error("Failed to load Haas-ja model: %s", e)
                         self._haas_failed = True
