@@ -114,3 +114,259 @@ def test_b6_deep_merge_style():
     assert merged["main"]["font"] == "Zen"
     assert merged["main"]["color"] == "#ffffff"
     assert merged["trans"]["color"] == "#ffd166"
+
+
+def test_b1_replacement_no_chaining_and_order_independent():
+    """B-1: Replacement dictionary runs in a single longest-match-first pass without chaining."""
+    import threading
+    from scripts.asr_engine import RoutedASR
+
+    asr = RoutedASR.__new__(RoutedASR)
+    asr._stats_lock = threading.Lock()
+    asr._rule_hit_counts = {}
+    asr._rule_last_hit = {}
+    asr._replacements = ()
+
+    asr.set_replacements({"エペ": "エーペックス", "ペックス": "PEX"})
+    assert asr._replace("今日もエペやる", use_sudachi=False) == "今日もエーペックスやる"
+    assert asr._rule_hit_counts == {"エペ": 1}
+
+    asr.set_replacements({"ペックス": "PEX", "エーペックス": "Apex"})
+    assert asr._replace("エーペックスやる", use_sudachi=False) == "Apexやる"
+
+
+def test_b2_p5_partial_replace_skips_hit_count_and_sudachi(monkeypatch):
+    """B-2 / P-5: Partial calls skip hit-count increments and Sudachi tokenization."""
+    import threading
+    import scripts.asr_engine as ae
+
+    asr = ae.RoutedASR.__new__(ae.RoutedASR)
+    asr._stats_lock = threading.Lock()
+    asr._rule_hit_counts = {}
+    asr._rule_last_hit = {}
+    asr._replacements = ()
+    asr.set_replacements({"エペ": "Apex"})
+
+    class _FailTok:
+        def tokenize(self, *a, **kw):
+            raise AssertionError("Sudachi should not run when use_sudachi=False")
+
+    monkeypatch.setattr(ae, "_SUDACHI_TOKENIZER", _FailTok())
+    assert asr._replace("エペ", count_hits=False, use_sudachi=False) == "Apex"
+    assert asr._rule_hit_counts == {}
+
+    assert asr._replace("エペ", count_hits=True, use_sudachi=False) == "Apex"
+    assert asr._rule_hit_counts == {"エペ": 1}
+
+
+def test_b4_asr_engine_alias_and_shared_sudachi():
+    """B-4 / P-4: asr_engine alias prevents double import and comment_matcher shares Sudachi tokenizer."""
+    import asr_engine
+    import scripts.asr_engine as pkg_asr_engine
+    import scripts.comment_matcher as cm
+
+    assert asr_engine is pkg_asr_engine
+    tok_main = asr_engine.get_sudachi_tokenizer()[0]
+    if tok_main is not None:
+        assert cm._get_tokenizer()[0] is tok_main
+
+
+def test_b5_translation_worker_splits_sentences_and_skips_empty():
+    """B-5: TranslationWorker translates sentence-by-sentence and skips empty fallback output."""
+    from unittest.mock import MagicMock
+    from scripts.realtime_transcribe import TranslationWorker
+
+    class _FakeHub:
+        def __init__(self):
+            self.events = []
+
+        def publish(self, ev):
+            self.events.append(ev)
+
+    hub = _FakeHub()
+    tr = MagicMock()
+    tr.translate.side_effect = lambda s: {"一文目。": "First.", "二文目。": "Second."}.get(s, s)
+    with TranslationWorker({"en": tr}, hub) as worker:
+        worker.submit("一文目。二文目。")
+    assert tr.translate.call_args_list == [(("一文目。",),), (("二文目。",),)]
+    assert hub.events == [{"type": "translation", "lang": "en", "text": "First. Second."}]
+
+    # Fallback on all sentences (digits mismatch -> returns source -> translate_by_sentence returns "")
+    hub2 = _FakeHub()
+    tr_bad = MagicMock()
+    tr_bad.translate.return_value = "wrong digits 999"
+    with TranslationWorker({"en": tr_bad}, hub2) as worker:
+        worker.submit("10個あります。")
+    assert hub2.events == []
+
+
+def test_p1_refiner_skips_translation_without_transcript():
+    """P-1: Refiner does not run translators when transcript_path is None."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    import numpy as np
+    from scripts.realtime_transcribe import AudioHistory, Refiner
+
+    asr = MagicMock()
+    asr.transcribe.return_value = {"text": "清書テスト文。", "lang": "ja", "tier": "haas", "lid_ms": 0.0, "decode_ms": 1.0, "probe_ms": 0.0}
+    history = AudioHistory(sample_rate=16000, keep_s=30.0)
+    history.push(np.zeros(16000, dtype=np.float32))
+    events = []
+    printer = SimpleNamespace(hub=SimpleNamespace(publish=lambda ev: events.append(ev)))
+    tr = MagicMock()
+
+    with Refiner(asr, history, 16000, printer, transcript_path=None, translators={"en": tr}) as refiner:
+        refiner.add_span(0, 16000, "テスト", "ja", "S1")
+        refiner.maybe_refine(16000, force=True, force_sync=True)
+
+    tr.translate.assert_not_called()
+    assert any(ev.get("type") == "refine" for ev in events)
+
+
+def test_b8_youtube_live_healthy_clears_onecomme_error(monkeypatch):
+    """B-8: Healthy YouTube Live polling clears stale OneComme connection error."""
+    from scripts.comment_sync import CommentSynchronizer
+
+    syncer = CommentSynchronizer(enabled=True, youtube_live_enabled=True, youtube_channel_url="https://www.youtube.com/@test")
+    monkeypatch.setattr(syncer, "_poll_onecomme_api", lambda: (_ for _ in ()).throw(ConnectionRefusedError("refused")))
+
+    def fake_yt():
+        syncer.youtube_live_status = "waiting_stream"
+        return []
+
+    monkeypatch.setattr(syncer, "_poll_youtube_live_chat", fake_yt)
+    syncer.poll_once()
+    assert syncer.get_status()["last_error"] is None
+
+
+def test_b9_sync_stats_skips_save_when_unchanged(monkeypatch):
+    """B-9: _sync_stats_to_profile does not write profile JSON when neither delta nor last_hit_at changed."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    import scripts.subtitle_server as ss
+
+    ss._synced_session_hits.clear()
+    rule = SimpleNamespace(pattern="エペ", hit_count=5, last_hit_at="2026-12-13T00:00:00Z")
+    prof = SimpleNamespace(speaker_id="sp1", replacements=[rule])
+    server = SimpleNamespace(
+        asr=SimpleNamespace(
+            get_replacement_stats=lambda: {
+                "エペ": {"hit_count": 3, "last_hit_at": "2026-12-13T00:00:00Z"}
+            }
+        ),
+        _active_profile=prof,
+    )
+    ss._synced_session_hits["エペ"] = 3
+
+    save_mock = MagicMock()
+    monkeypatch.setattr("tools.profile_builder.profile_exporter.save_profile", save_mock)
+    ss._sync_stats_to_profile(server)
+    save_mock.assert_not_called()
+
+
+def test_p2_partial_window_and_slow_interval_on_long_speech():
+    """P-2: Partial decoding caps window at 5s and slows down interval to 1.0s after 4s of speech."""
+    from types import SimpleNamespace
+    import numpy as np
+    import scripts.realtime_transcribe as rt
+
+    assert rt.PARTIAL_WINDOW_S == 5.0
+    assert rt.PARTIAL_SLOW_AFTER_S == 4.0
+    assert rt.PARTIAL_SLOW_EVERY_S == 1.0
+
+    class _FakeVad:
+        def __init__(self):
+            self._buf = np.zeros(0, dtype=np.float32)
+
+        def accept_waveform(self, chunk):
+            self._buf = np.concatenate([self._buf, chunk])
+
+        def is_speech_detected(self):
+            return len(self._buf) > 0
+
+        @property
+        def current_segment(self):
+            return SimpleNamespace(samples=self._buf)
+
+        def empty(self):
+            return True
+
+        def flush(self):
+            pass
+
+    partial_calls = []
+
+    class _FakeAsr:
+        forced_lang = "ja-haas"
+
+        def partial(self, cur, sr, lang_hint=None):
+            partial_calls.append(len(cur))
+            return "draft"
+
+    printer = SimpleNamespace(enabled=True, show=lambda t: None)
+    stats = SimpleNamespace(total_audio_s=0.0)
+    chunks = [np.zeros(8000, dtype=np.float32) for _ in range(12)]  # 12 * 0.5s = 6.0s
+
+    rt.run_stream(chunks, _FakeVad(), 16000, _FakeAsr(), stats, printer)
+    # 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5 (7 calls at 0.5s), then 4.5 and 5.5 (2 calls at 1.0s)
+    assert len(partial_calls) == 9
+    assert max(partial_calls) == 5 * 16000
+
+
+def test_p3_zh_base_cache_reuses_translation_across_variants(monkeypatch):
+    """P-3: TranslatorM2M reuses Simplified Chinese translation across zh-tw and zh-hk via cache."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    import scripts.translate_m2m as tm
+
+    tm.clear_zh_base_cache()
+    monkeypatch.setattr(tm, "_load_vocab", lambda model_dir=None: {"__ja__", "__zh__", "</s>"})
+
+    fake_sp = MagicMock()
+    fake_sp.encode.return_value = ["テスト"]
+    fake_sp.decode.return_value = "简体中文"
+
+    fake_tr = MagicMock()
+    fake_tr.translate_batch.return_value = [SimpleNamespace(hypotheses=[["__zh__", "简体中文", "</s>"]])]
+
+    monkeypatch.setitem(tm._sp_cache, os.path.join("dummy_model", "sentencepiece.model"), fake_sp)
+    monkeypatch.setitem(tm._translator_cache, ("dummy_model", "cpu", "int8", 0), fake_tr)
+    # Prevent reading sentencepiece.model from disk if not cached (already populated above)
+    monkeypatch.setattr(tm.os.path, "join", os.path.join)
+
+    tr_tw = tm.TranslatorM2M("zh-tw", model_dir="dummy_model")
+    tr_hk = tm.TranslatorM2M("zh-hk", model_dir="dummy_model")
+    tr_tw._opencc = SimpleNamespace(convert=lambda s: f"TW:{s}")
+    tr_hk._opencc = SimpleNamespace(convert=lambda s: f"HK:{s}")
+
+    assert tr_tw.translate("テストです") == "TW:简体中文"
+    assert tr_hk.translate("テストです") == "HK:简体中文"
+    assert fake_tr.translate_batch.call_count == 1
+
+
+def test_b10_ws_token_persistence_and_mic_injection():
+    """B-10: WS ingest token persists in config_store and injects safely into /mic HTML."""
+    import urllib.request
+    import scripts.config_store as cs
+    import scripts.subtitle_server as ss
+
+    cs.reset_storage_dir_cache()
+    tok1 = cs.get_or_create_ws_ingest_token()
+    tok2 = cs.get_or_create_ws_ingest_token()
+    assert len(tok1) >= 16
+    assert tok1 == tok2
+
+    srv = ss.SubtitleServer(port=0, host="127.0.0.1")
+    srv.ws_ingest_token = tok1
+    srv.start()
+    port = srv._httpd.server_address[1]
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/mic", timeout=3.0) as resp:
+            html = resp.read().decode("utf-8")
+        assert f'window.__HAYAMIMI_WS_TOKEN__ = {json.dumps(tok1)};' in html
+    finally:
+        if srv._httpd is not None:
+            srv._httpd.shutdown()
+            srv._httpd.server_close()
+
+

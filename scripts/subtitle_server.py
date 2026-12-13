@@ -287,7 +287,7 @@ def _sync_stats_to_profile(server, profile=None):
                 r.hit_count = (r.hit_count or 0) + delta
                 _synced_session_hits[r.pattern] = session_hits
                 changed = True
-            if st.get("last_hit_at"):
+            if st.get("last_hit_at") and st["last_hit_at"] != r.last_hit_at:
                 r.last_hit_at = st["last_hit_at"]
                 changed = True
     if changed:
@@ -1438,6 +1438,7 @@ class SubtitleServer:
         self._httpd = None
         self.asr = None       # RoutedASR, attached after construction if --serve
         self._controls = None # RuntimeControls, attached after construction if --serve
+        self.ws_ingest_token: str | None = None
 
     @property
     def controls(self):
@@ -1594,7 +1595,12 @@ class SubtitleServer:
                     self.end_headers()
                     self.wfile.write(body)
                 elif req_path in ("/mic", "/settings"):
-                    body = _get_mic_html().encode("utf-8")
+                    html = _get_mic_html()
+                    token = getattr(server, "ws_ingest_token", None)
+                    if token and "</head>" in html:
+                        script_tag = f"<script>window.__HAYAMIMI_WS_TOKEN__ = {json.dumps(token)};</script>\n</head>"
+                        html = html.replace("</head>", script_tag, 1)
+                    body = html.encode("utf-8")
                     self.send_response(200)
                     self.send_header("Content-Type", "text/html; charset=utf-8")
                     self.send_header("Content-Length", str(len(body)))

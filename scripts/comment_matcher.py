@@ -90,23 +90,39 @@ def allowed_distance(moras: int) -> float:
 
 _tokenizer = None
 _mode = None
-_tokenizer_lock = threading.Lock()
+_tokenizer_lock = None
+_tokenizer_init_lock = threading.Lock()
 
 
 def _get_tokenizer():
-    global _tokenizer, _mode
-    with _tokenizer_lock:
+    global _tokenizer, _mode, _tokenizer_lock
+    with _tokenizer_init_lock:
         if _tokenizer is None:
+            try:
+                try:
+                    from asr_engine import get_sudachi_tokenizer
+                except ImportError:
+                    from scripts.asr_engine import get_sudachi_tokenizer
+                tok, mode, lock = get_sudachi_tokenizer()
+                if tok is not None:
+                    _tokenizer = tok
+                    _mode = mode
+                    _tokenizer_lock = lock
+                    return _tokenizer, _mode, _tokenizer_lock
+            except Exception:
+                pass
             from sudachipy import dictionary, tokenizer
 
-            _tokenizer = dictionary.Dictionary().create()
+            dic = dictionary.Dictionary()
+            _tokenizer = dic.tokenizer() if hasattr(dic, "tokenizer") else dic.create()
             _mode = tokenizer.Tokenizer.SplitMode.C
-    return _tokenizer, _mode
+            _tokenizer_lock = threading.Lock()
+    return _tokenizer, _mode, _tokenizer_lock
 
 
 def tokenize(text: str):
-    tok, mode = _get_tokenizer()
-    with _tokenizer_lock:
+    tok, mode, lock = _get_tokenizer()
+    with lock:
         return list(tok.tokenize(text, mode))
 
 
@@ -128,6 +144,8 @@ class CommentCorrector:
     def __init__(self):
         self._terms: tuple[CommentTerm, ...] = ()
         self._by_ascii: dict[str, str] = {}
+        self._surfaces: frozenset[str] = frozenset()
+        self._indexed_terms: tuple[tuple[str, tuple[str, ...], int], ...] = ()
         self._reported: set[tuple[str, str]] = set()
 
     @property
@@ -137,6 +155,13 @@ class CommentCorrector:
     def set_terms(self, terms: Iterable[CommentTerm]) -> None:
         kept = tuple(list(dict.fromkeys(terms))[:MAX_TERMS])
         self._by_ascii = {t.surface.lower(): t.surface for t in kept if _ASCII_WORD.match(t.surface)}
+        self._surfaces = frozenset(t.surface for t in kept)
+        indexed = []
+        for t in kept:
+            if t.reading:
+                moras = to_moras(t.reading)
+                indexed.append((t.surface, moras, len(moras)))
+        self._indexed_terms = tuple(indexed)
         self._terms = kept
         if len(self._reported) > 500:
             self._reported = set()
@@ -149,17 +174,17 @@ class CommentCorrector:
 
     def _best_term(self, surface: str, reading: str) -> str | None:
         moras = to_moras(reading)
+        m_len = len(moras)
         best, best_distance = None, float("inf")
-        for term in self._terms:
-            if not term.reading or term.surface == surface:
+        for term_surface, target, target_len in self._indexed_terms:
+            if term_surface == surface or abs(m_len - target_len) > 1:
                 continue
-            target = to_moras(term.reading)
-            limit = allowed_distance(min(len(moras), len(target)))
-            if limit < 0 or abs(len(moras) - len(target)) > 1:
+            limit = allowed_distance(min(m_len, target_len))
+            if limit < 0:
                 continue
             distance = phonetic_distance(moras, target)
             if distance <= limit and distance < best_distance:
-                best, best_distance = term.surface, distance
+                best, best_distance = term_surface, distance
         return best
 
     def correct(self, text: str) -> str:
@@ -170,7 +195,7 @@ class CommentCorrector:
             morphemes = tokenize(text)
         except Exception:
             return text
-        surfaces = {t.surface for t in self._terms}
+        surfaces = self._surfaces
         out: list[str] = []
         i = 0
         while i < len(morphemes):

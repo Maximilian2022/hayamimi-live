@@ -18,6 +18,7 @@ import socket
 import sys
 import threading
 import time
+import urllib.parse
 import wave
 
 sys.stdout.reconfigure(encoding="utf-8")
@@ -78,6 +79,7 @@ def main():
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8766)
     ap.add_argument("--path", default="/ingest")
+    ap.add_argument("--token", default=None, help="optional auth token for /ingest")
     ap.add_argument("--no-realtime", action="store_true",
                     help="send the whole file as fast as possible instead of at playback pace")
     ap.add_argument("--wait-final", type=float, default=8.0,
@@ -96,7 +98,11 @@ def main():
         assert f.getsampwidth() == 2, "expected 16-bit PCM wav"
         pcm = f.readframes(f.getnframes())
 
-    sock = ws_connect(args.host, args.port, args.path)
+    path = args.path
+    if args.token:
+        sep = "&" if "?" in path else "?"
+        path = f"{path}{sep}token={urllib.parse.quote(args.token, safe='')}"
+    sock = ws_connect(args.host, args.port, path)
     print(f"connected to ws://{args.host}:{args.port}{args.path}", file=sys.stderr)
 
     events: list = []

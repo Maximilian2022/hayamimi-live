@@ -44,6 +44,7 @@ import os
 import sys
 import threading
 import time
+from collections import OrderedDict
 
 
 try:
@@ -113,6 +114,16 @@ _vocab_cache: "dict[str, set[str]]" = {}
 _translator_cache: "dict[tuple[str, str, str, int], object]" = {}
 _sp_cache: "dict[str, object]" = {}
 _cache_lock = threading.Lock()
+
+_ZH_BASE_CACHE_MAX = 32
+_zh_base_cache: "OrderedDict[tuple[str, int, str, str], str]" = OrderedDict()
+_zh_base_cache_lock = threading.Lock()
+
+
+def clear_zh_base_cache() -> None:
+    """Clear the shared Simplified Chinese translation cache (for tests)."""
+    with _zh_base_cache_lock:
+        _zh_base_cache.clear()
 
 
 def _load_vocab(model_dir: str = _MODEL_DIR) -> "set[str]":
@@ -204,6 +215,7 @@ class TranslatorM2M:
             )
 
         self.model_dir = model_dir
+        self._base_lang = base_lang
         self.device = device
         self.compute_type = compute_type
         self.intra_threads = intra_threads
@@ -281,6 +293,21 @@ class TranslatorM2M:
                         src_token = "__en__"
                 source_tokens = [src_token] + pieces + [EOS_TOKEN]
 
+                zh_cache_key = None
+                if self._base_lang == "zh":
+                    zh_cache_key = (self.model_dir, self._beam_size, src_token, stripped)
+                    with _zh_base_cache_lock:
+                        cached_zh = _zh_base_cache.get(zh_cache_key)
+                        if cached_zh is not None:
+                            _zh_base_cache.move_to_end(zh_cache_key)
+                    if cached_zh is not None:
+                        if self._opencc:
+                            try:
+                                return self._opencc.convert(cached_zh)
+                            except Exception:
+                                pass
+                        return cached_zh
+
                 # Cap decode length relative to the source length. Without this,
                 # a degenerate hypothesis can run all the way to a large fixed
                 # max_decoding_length, turning one bad line into a multi-second
@@ -313,6 +340,13 @@ class TranslatorM2M:
                 translated = self._sp.decode(out_tokens).strip()
                 if not translated:
                     return text
+
+                if zh_cache_key is not None:
+                    with _zh_base_cache_lock:
+                        _zh_base_cache[zh_cache_key] = translated
+                        _zh_base_cache.move_to_end(zh_cache_key)
+                        if len(_zh_base_cache) > _ZH_BASE_CACHE_MAX:
+                            _zh_base_cache.popitem(last=False)
 
                 if self._opencc:
                     try:

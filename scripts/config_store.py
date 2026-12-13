@@ -15,6 +15,7 @@ import copy
 import json
 import logging
 import os
+import secrets
 import shutil
 import sys
 import tempfile
@@ -30,6 +31,7 @@ CONFIG_FILENAME_OVERLAY = "overlay_style.json"
 CONFIG_FILENAME_OBS = "obs_config.json"
 CONFIG_FILENAME_DSP = "dsp_config.json"
 CONFIG_FILENAME_COMMENT = "comment_sync_config.json"
+CONFIG_FILENAME_WS_TOKEN = "ws_ingest_token.txt"
 FILENAME_GEMINI_KEY = "gemini_key.txt"
 
 
@@ -359,5 +361,40 @@ def extract_initial_prompt_from_replace_file(replace_file: str, max_words: int =
         logger.warning("Failed to extract initial prompt from %s: %s", replace_file, e)
 
     return ", ".join(words)
+
+
+def get_or_create_ws_ingest_token() -> str:
+    """Return a persistent random auth token for /ingest, generating and storing it on first use."""
+    storage_dir = get_storage_dir()
+    path = os.path.join(storage_dir, CONFIG_FILENAME_WS_TOKEN)
+    try:
+        if os.path.isfile(path):
+            with open(path, "r", encoding="utf-8") as f:
+                tok = f.read().strip()
+            if len(tok) >= 16:
+                return tok
+    except OSError as e:
+        logger.warning("Failed to read WS ingest token from %s: %s", path, e)
+
+    tok = secrets.token_urlsafe(24)
+    try:
+        os.makedirs(storage_dir, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(prefix=".ws_token_", suffix=".tmp", dir=storage_dir)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(tok)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, path)
+        except Exception:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            raise
+    except Exception as e:
+        logger.warning("Failed to persist WS ingest token to %s: %s", path, e)
+    return tok
 
 

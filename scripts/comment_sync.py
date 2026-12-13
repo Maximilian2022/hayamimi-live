@@ -59,9 +59,9 @@ class CommentTermExtractor:
     def _init_sudachi(self) -> None:
         try:
             try:
-                from scripts.asr_engine import get_sudachi_tokenizer
-            except ImportError:
                 from asr_engine import get_sudachi_tokenizer
+            except ImportError:
+                from scripts.asr_engine import get_sudachi_tokenizer
             tok, mode, lock = get_sudachi_tokenizer()
             if tok is not None:
                 self._tokenizer = tok
@@ -672,6 +672,7 @@ class CommentSynchronizer:
             return 0
 
         # 1. Try OneComme API
+        onecomme_err: Optional[str] = None
         try:
             api_texts = self._poll_onecomme_api()
             if api_texts:
@@ -683,7 +684,7 @@ class CommentSynchronizer:
             with self._lock:
                 if self._connected_source == "onecomme_api":
                     self._connected_source = "disconnected"
-                self._last_error = str(api_err)
+            onecomme_err = str(api_err)
 
         # 2. Try fallback comment text file if configured
         if self.comment_file_path:
@@ -694,6 +695,7 @@ class CommentSynchronizer:
                 with self._lock:
                     self._connected_source = "comment_file"
                     self._last_error = None
+                onecomme_err = None
 
         # 3. Try YouTube Live Chat directly if enabled and configured
         if self.youtube_live_enabled and self.youtube_channel_url:
@@ -701,8 +703,21 @@ class CommentSynchronizer:
                 yt_texts = self._poll_youtube_live_chat()
                 if yt_texts:
                     return self.ingest_comments(yt_texts, "youtube_live", self._take_pending_names())
+                if self.youtube_live_status in ("receiving", "waiting_stream"):
+                    with self._lock:
+                        if self.youtube_live_status == "receiving":
+                            self._connected_source = "youtube_live"
+                        self._last_error = None
+                    onecomme_err = None
             except Exception as yt_err:
                 logger.debug("YouTube Live polling error: %s", yt_err)
+                with self._lock:
+                    self._last_error = str(yt_err)
+                onecomme_err = None
+
+        if onecomme_err is not None:
+            with self._lock:
+                self._last_error = onecomme_err
 
         # Prune expired terms and notify if changed
         if self._prune_expired() and self.on_dictionary_updated:

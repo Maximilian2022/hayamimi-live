@@ -9,9 +9,9 @@ import numpy as np
 import pytest
 
 # DirectML 用の依存は開発環境と CI の標準構成に含まれない
-pytest.importorskip("torch")
-pytest.importorskip("transformers")
-pytest.importorskip("optimum")
+pytest.importorskip("torch", exc_type=ImportError)
+pytest.importorskip("transformers", exc_type=ImportError)
+pytest.importorskip("optimum", exc_type=ImportError)
 
 from scripts.whisper_dml_engine import WhisperDirectMLEngine  # noqa: E402
 

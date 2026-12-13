@@ -23,6 +23,11 @@ import glob
 import os
 import re
 import sys
+# Guarantee canonical module aliasing between 'asr_engine' and 'scripts.asr_engine'
+if __name__ == "scripts.asr_engine":
+    sys.modules["asr_engine"] = sys.modules[__name__]
+elif __name__ == "asr_engine":
+    sys.modules["scripts.asr_engine"] = sys.modules[__name__]
 # Windows cmd.exe リダイレクト環境での日本語ログ文字化け (CP932) を完全防止
 if hasattr(sys.stdout, "reconfigure"):
     try:
@@ -66,6 +71,18 @@ except Exception:
     _SUDACHI_TOKENIZER = None
     _SUDACHI_SPLIT_MODE = None
     _SUDACHI_LOCK = threading.Lock()
+
+
+def _compile_replacements(pairs) -> tuple[re.Pattern | None, dict[str, str]]:
+    """Compile replacement pairs into a single longest-match-first regex and lookup dict."""
+    rule_dict: dict[str, str] = {}
+    for wrong, right in pairs or ():
+        if wrong and isinstance(wrong, str):
+            rule_dict[wrong] = right if isinstance(right, str) else str(right)
+    if not rule_dict:
+        return None, rule_dict
+    keys = sorted(rule_dict.keys(), key=len, reverse=True)
+    return re.compile("|".join(re.escape(k) for k in keys)), rule_dict
 
 
 def get_sudachi_tokenizer():
@@ -929,6 +946,8 @@ class RoutedASR:
         self._warn_hotwords_encodability(hotwords_file)
         self._replacements = _load_replacements(replace_file)
         self._user_replacements = self._replacements
+        self._replace_src = self._replacements
+        self._replace_regex, self._replace_dict = _compile_replacements(self._replacements)
         self._comment_corrector = CommentCorrector()
         self._rule_hit_counts: dict[str, int] = {}
         self._rule_last_hit: dict[str, str] = {}
@@ -1683,18 +1702,18 @@ class RoutedASR:
         self._check_open()
         if self.forced_lang is not None:
             rec, _ = self._route(self.forced_lang)
-            return self._replace(self._decode(rec, samples, sample_rate))
+            return RoutedASR._replace_for_partial(self, self._decode(rec, samples, sample_rate))
 
         if lang_hint is not None:
             # this utterance's language is confirmed: use its specialist
             rec, _ = self._route(lang_hint)
-            return self._replace(self._decode(rec, samples, sample_rate))
+            return RoutedASR._replace_for_partial(self, self._decode(rec, samples, sample_rate))
 
         sticky = self.last_lang
         if sticky in V3_LANGS and sticky != "en":
             # EU languages: SenseVoice can't probe these; trust the session
             rec, _ = self._route(sticky)
-            return self._replace(self._decode(rec, samples, sample_rate))
+            return RoutedASR._replace_for_partial(self, self._decode(rec, samples, sample_rate))
 
         # Before the early LID lands, never show the previous language's
         # guesswork (an English model romanizing Korean reads as garbage --
@@ -1705,59 +1724,81 @@ class RoutedASR:
             sv_text, sv_tag = self._decode_full(self._get("sv"), samples, sample_rate)
         except ModelUnavailable:
             rec = self._get_with_fallback("rz")[0]
-            return self._replace(self._decode(rec, samples, sample_rate))
+            return RoutedASR._replace_for_partial(self, self._decode(rec, samples, sample_rate))
         if "ja" in sv_tag:
             try:
                 rz_text = self._decode(self._get("rz"), samples, sample_rate)
                 if rz_text.strip():
-                    return self._replace(rz_text)
+                    return RoutedASR._replace_for_partial(self, rz_text)
             except ModelUnavailable:
                 pass
-        return self._replace(sv_text)
+        return RoutedASR._replace_for_partial(self, sv_text)
 
-    def _replace(self, text: str) -> str:
+    def _replace_for_partial(self, text: str) -> str:
+        # Preserve compatibility with minimal test stubs defining def _replace(self, text).
+        if "_replace" not in getattr(self, "__dict__", {}) and getattr(type(self), "_replace", None) is RoutedASR._replace:
+            return self._replace(text, count_hits=False, use_sudachi=False)
+        return self._replace(text)
+
+    def _replace(self, text: str, *, count_hits: bool = True, use_sudachi: bool = True) -> str:
         if not text:
             return text
-        # 1. Direct pattern replacement
-        for wrong, right in self._replacements:
-            if not wrong or not isinstance(wrong, str):
-                continue
-            if wrong in text:
-                text = text.replace(wrong, right if isinstance(right, str) else str(right))
+        repls = getattr(self, "_replacements", ())
+        if repls is not getattr(self, "_replace_src", None):
+            regex, rule_dict = _compile_replacements(repls)
+            self._replace_regex = regex
+            self._replace_dict = rule_dict
+            self._replace_src = repls
+        else:
+            regex = self._replace_regex
+            rule_dict = self._replace_dict
+
+        # 1. Direct pattern replacement (single-pass longest-match-first, no chaining)
+        now_iso = None
+        if regex is not None:
+            matched_direct: list[str] = []
+            text = regex.sub(
+                lambda m: (matched_direct.append(m.group(0)), rule_dict[m.group(0)])[1],
+                text,
+            )
+            if count_hits and matched_direct:
+                now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
                 with self._stats_lock:
-                    self._rule_hit_counts[wrong] = self._rule_hit_counts.get(wrong, 0) + 1
-                    self._rule_last_hit[wrong] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+                    for key in matched_direct:
+                        self._rule_hit_counts[key] = self._rule_hit_counts.get(key, 0) + 1
+                        self._rule_last_hit[key] = now_iso
 
         # 2. SudachiPy-assisted normalization / boundary-aware fallback
-        if _SUDACHI_TOKENIZER and self._replacements:
+        if use_sudachi and _SUDACHI_TOKENIZER and rule_dict:
             try:
-                rule_dict = dict(self._replacements)
                 with _SUDACHI_LOCK:
                     morphemes = _SUDACHI_TOKENIZER.tokenize(text, _SUDACHI_SPLIT_MODE)
                 replaced_tokens = []
+                matched_sudachi: list[str] = []
                 changed = False
                 for m in morphemes:
                     surf = m.surface()
                     norm = m.normalized_form()
                     reading = m.reading_form() if hasattr(m, "reading_form") else ""
                     if norm in rule_dict and norm != surf and surf not in rule_dict:
-                        target_right = rule_dict[norm]
-                        replaced_tokens.append(target_right)
+                        replaced_tokens.append(rule_dict[norm])
+                        matched_sudachi.append(norm)
                         changed = True
-                        with self._stats_lock:
-                            self._rule_hit_counts[norm] = self._rule_hit_counts.get(norm, 0) + 1
-                            self._rule_last_hit[norm] = datetime.datetime.now(datetime.timezone.utc).isoformat()
                     elif reading and len(reading) >= 3 and reading in rule_dict and reading != surf and surf not in rule_dict:
-                        target_right = rule_dict[reading]
-                        replaced_tokens.append(target_right)
+                        replaced_tokens.append(rule_dict[reading])
+                        matched_sudachi.append(reading)
                         changed = True
-                        with self._stats_lock:
-                            self._rule_hit_counts[reading] = self._rule_hit_counts.get(reading, 0) + 1
-                            self._rule_last_hit[reading] = datetime.datetime.now(datetime.timezone.utc).isoformat()
                     else:
                         replaced_tokens.append(surf)
                 if changed:
                     text = "".join(replaced_tokens)
+                    if count_hits and matched_sudachi:
+                        if now_iso is None:
+                            now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+                        with self._stats_lock:
+                            for key in matched_sudachi:
+                                self._rule_hit_counts[key] = self._rule_hit_counts.get(key, 0) + 1
+                                self._rule_last_hit[key] = now_iso
             except Exception:
                 pass
 
@@ -1804,6 +1845,8 @@ class RoutedASR:
 
     def _rebuild_merged_replacements(self) -> None:
         self._replacements = tuple(getattr(self, "_user_replacements", ()) or ())
+        self._replace_src = self._replacements
+        self._replace_regex, self._replace_dict = _compile_replacements(self._replacements)
 
     def set_itn_overrides(self, exclude: set | None = None,
                            force: dict | None = None) -> None:

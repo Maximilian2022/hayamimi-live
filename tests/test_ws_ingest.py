@@ -181,3 +181,85 @@ def test_resample_linear_preserves_a_ramp_shape():
     assert len(out) == 800
     np.testing.assert_allclose(out[0], 0.0, atol=1e-3)
     np.testing.assert_allclose(out[-1], 1.0, atol=1e-2)
+
+
+# ---- auth token -------------------------------------------------------------
+
+def test_parse_handshake_extracts_token_from_query_and_headers():
+    req_q = (b"GET /ingest?token=abc123 HTTP/1.1\r\n"
+             b"Host: localhost:8766\r\n"
+             b"Upgrade: websocket\r\n"
+             b"Connection: Upgrade\r\n" +
+             f"Sec-WebSocket-Key: {RFC_KEY}\r\n".encode("ascii"))
+    parsed_q = parse_handshake_request(req_q)
+    assert parsed_q is not None
+    assert parsed_q["path"] == "/ingest"
+    assert parsed_q["token"] == "abc123"
+
+    req_h = (b"GET /ingest HTTP/1.1\r\n"
+             b"Host: localhost:8766\r\n"
+             b"Upgrade: websocket\r\n"
+             b"Connection: Upgrade\r\n"
+             b"X-Hayamimi-Token: hdr456\r\n" +
+             f"Sec-WebSocket-Key: {RFC_KEY}\r\n".encode("ascii"))
+    assert parse_handshake_request(req_h)["token"] == "hdr456"
+
+    req_b = (b"GET /ingest HTTP/1.1\r\n"
+             b"Host: localhost:8766\r\n"
+             b"Upgrade: websocket\r\n"
+             b"Connection: Upgrade\r\n"
+             b"Authorization: Bearer tok789\r\n" +
+             f"Sec-WebSocket-Key: {RFC_KEY}\r\n".encode("ascii"))
+    assert parse_handshake_request(req_b)["token"] == "tok789"
+
+
+def test_ingest_server_enforces_auth_token():
+    import base64
+    import socket
+    from ws_ingest import IngestServer
+
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+
+    srv = IngestServer("127.0.0.1", port, sample_rate=16000, auth_token="secret-token").start()
+    try:
+        def handshake(path_with_query: str, extra_headers: str = "") -> bytes:
+            with socket.create_connection(("127.0.0.1", port), timeout=3.0) as s:
+                key = base64.b64encode(os.urandom(16)).decode("ascii")
+                raw = (
+                    f"GET {path_with_query} HTTP/1.1\r\n"
+                    f"Host: 127.0.0.1:{port}\r\n"
+                    "Upgrade: websocket\r\n"
+                    "Connection: Upgrade\r\n"
+                    f"Sec-WebSocket-Key: {key}\r\n"
+                    f"{extra_headers}"
+                    "Sec-WebSocket-Version: 13\r\n\r\n"
+                ).encode("ascii")
+                s.sendall(raw)
+                return s.recv(1024)
+
+        assert b"401 Unauthorized" in handshake("/ingest")
+        assert b"401 Unauthorized" in handshake("/ingest?token=wrong")
+        assert b"101 Switching Protocols" in handshake("/ingest?token=secret-token")
+        assert b"101 Switching Protocols" in handshake("/ingest", "X-Hayamimi-Token: secret-token\r\n")
+    finally:
+        if srv._loop is not None:
+            import asyncio
+
+            async def _shutdown():
+                cur = asyncio.current_task()
+                tasks = [t for t in asyncio.all_tasks() if t is not cur]
+                for t in tasks:
+                    t.cancel()
+                if tasks:
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                asyncio.get_running_loop().stop()
+
+            fut = asyncio.run_coroutine_threadsafe(_shutdown(), srv._loop)
+            try:
+                fut.result(timeout=2.0)
+            except Exception:
+                pass
+

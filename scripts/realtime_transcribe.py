@@ -908,8 +908,10 @@ def ws_chunks(ingest):
             leftover = leftover[WINDOW_SIZE:]
 
 
-PARTIAL_EVERY_S = 0.5   # decode a draft this often (in audio time) during speech
-PARTIAL_WINDOW_S = 8.0  # cap draft decoding to the last N seconds of the utterance
+PARTIAL_EVERY_S = 0.5        # decode a draft this often (0..4s of speech)
+PARTIAL_SLOW_EVERY_S = 1.0   # slow down draft decoding on longer speech
+PARTIAL_SLOW_AFTER_S = 4.0   # utterance duration threshold to widen partial interval
+PARTIAL_WINDOW_S = 5.0       # cap draft decoding to the last N seconds of the utterance
 
 
 class PartialPrinter:
@@ -1436,8 +1438,8 @@ class TranslationWorker:
                 return
             for lang, tr in self._pool.items():
                 try:
-                    out = safe_translate(tr, text)
-                    if out != text:  # fallback returns the source: nothing worth showing
+                    out = translate_by_sentence(tr, text)
+                    if out and out != text:  # fallback returns the source or empty: nothing worth showing
                         try:
                             print(f"[→{lang}] {out}", flush=True)
                         except Exception:
@@ -1846,7 +1848,7 @@ class Refiner:
                                       "lang": refine_lang, "speaker": disp,
                                       "audio_s": turn_audio_s})
             outs = []
-            if self.translators and refine_lang == "ja":
+            if self.translators and refine_lang == "ja" and self._transcript is not None:
                 for tlang, tr in self.translators.items():
                     out = translate_by_sentence(tr, turn_text)
                     if out and out != turn_text:
@@ -2088,7 +2090,7 @@ class Refiner:
             self.printer.hub.publish({"type": "refine", "text": text, "lang": refine_lang,
                                       "speaker": disp, "audio_s": len(buf) / self.sr})
             outs = []
-            if self.translators and refine_lang == "ja":
+            if self.translators and refine_lang == "ja" and self._transcript is not None:
                 # synchronous here (we're already off the hot path) so the
                 # transcript keeps source and translations adjacent, in
                 # order. The MT models degrade on multi-sentence input,
@@ -2191,22 +2193,24 @@ def run_stream(chunks, vad, sample_rate: int, asr: RoutedASR, stats: SessionStat
         stats.total_audio_s += len(chunk) / sample_rate
 
         if vad.is_speech_detected() and audio_pos - last_partial >= PARTIAL_EVERY_S:
-            audio_timing.mark("発話を検出")
-            last_partial = audio_pos
             cur = np.asarray(vad.current_segment.samples, dtype=np.float32)
-            if len(cur) > int(PARTIAL_WINDOW_S * sample_rate):
-                cur = cur[-int(PARTIAL_WINDOW_S * sample_rate):]
-            # --mode single (asr.forced_lang set): every segment is forced to
-            # one language, so the early-LID probe (whisper-tiny plus a
-            # background model prefetch) would just be wasted work -- asr.partial()
-            # already routes straight to forced_lang without needing a hint.
-            if asr.forced_lang is None and early_lang is None and len(cur) >= int(2.0 * sample_rate):
-                early_lang = asr.identify(cur, sample_rate)
-            if printer.enabled and len(cur) >= sample_rate // 2:
-                step_started = time.perf_counter()
-                printer.show(asr.partial(cur, sample_rate, lang_hint=early_lang))
-                audio_timing.report_slow("部分字幕の認識", step_started)
-                audio_timing.mark("部分字幕を出力")
+            speech_s = len(cur) / sample_rate
+            if speech_s < PARTIAL_SLOW_AFTER_S or audio_pos - last_partial >= PARTIAL_SLOW_EVERY_S:
+                audio_timing.mark("発話を検出")
+                last_partial = audio_pos
+                if len(cur) > int(PARTIAL_WINDOW_S * sample_rate):
+                    cur = cur[-int(PARTIAL_WINDOW_S * sample_rate):]
+                # --mode single (asr.forced_lang set): every segment is forced to
+                # one language, so the early-LID probe (whisper-tiny plus a
+                # background model prefetch) would just be wasted work -- asr.partial()
+                # already routes straight to forced_lang without needing a hint.
+                if asr.forced_lang is None and early_lang is None and len(cur) >= int(2.0 * sample_rate):
+                    early_lang = asr.identify(cur, sample_rate)
+                if printer.enabled and len(cur) >= sample_rate // 2:
+                    step_started = time.perf_counter()
+                    printer.show(asr.partial(cur, sample_rate, lang_hint=early_lang))
+                    audio_timing.report_slow("部分字幕の認識", step_started)
+                    audio_timing.mark("部分字幕を出力")
 
         step_started = time.perf_counter()
         if drain_segments(vad, sample_rate, asr, stats, printer, history, early_lang,
@@ -2508,10 +2512,13 @@ def main():
     ap.add_argument("--ws-host", default="127.0.0.1", metavar="HOST",
                     help="bind host for --input ws (default 127.0.0.1, localhost-only; "
                          "pass --ws-host 0.0.0.0 to also accept connections from other "
-                         "devices on the LAN, e.g. a phone or an ESP32 board -- do this "
-                         "only on a network you trust, the /ingest endpoint has no auth)")
+                         "devices on the LAN, e.g. a phone or an ESP32 board -- non-loopback "
+                         "hosts enable token auth automatically unless --ws-token '' is set)")
     ap.add_argument("--ws-port", type=int, default=8766, metavar="PORT",
                     help="port for the --input ws /ingest endpoint (default 8766)")
+    ap.add_argument("--ws-token", default=None, metavar="TOKEN",
+                    help="auth token for /ingest; 'auto' or non-loopback --ws-host uses a "
+                         "persisted token in config/; pass '' to disable")
     args = ap.parse_args()
 
     if args.list_audio_devices:
@@ -2783,10 +2790,25 @@ def main():
         elif input_mode == "ws":
             from ws_ingest import INGEST_PATH, IngestServer
 
+            is_loopback = args.ws_host in ("127.0.0.1", "localhost", "::1")
+            if args.ws_token == "":
+                ws_token = None
+            elif args.ws_token == "auto" or (args.ws_token is None and not is_loopback):
+                try:
+                    from config_store import get_or_create_ws_ingest_token
+                except ImportError:
+                    from scripts.config_store import get_or_create_ws_ingest_token
+                ws_token = get_or_create_ws_ingest_token()
+            else:
+                ws_token = args.ws_token
+
+            if server is not None:
+                server.ws_ingest_token = ws_token
             ingest = IngestServer(args.ws_host, args.ws_port, sample_rate=SAMPLE_RATE,
-                                  subtitle_server=server).start()
+                                  subtitle_server=server, auth_token=ws_token).start()
+            auth_note = ", token auth enabled" if ws_token else ""
             print(f"ws ingest: ws://{args.ws_host}:{args.ws_port}{INGEST_PATH}  "
-                  f"(JSON handshake, then binary pcm_s16le frames)", file=sys.stderr)
+                  f"(JSON handshake, then binary pcm_s16le frames{auth_note})", file=sys.stderr)
             run_stream(ws_chunks(ingest), live_vad, SAMPLE_RATE, asr, stats, printer, refiner,
                        history, translator_worker, speaker_labeler, stop_event=stop_event,
                        control=control, dsp=live_dsp)

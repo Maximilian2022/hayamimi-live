@@ -1763,6 +1763,10 @@
   } else {
     defaultWsUrl = `${defaultWsProtocol}//${location.host}/ingest`;
   }
+  const wsToken = (typeof window.__HAYAMIMI_WS_TOKEN__ === "string") ? window.__HAYAMIMI_WS_TOKEN__ : "";
+  if (wsToken) {
+    defaultWsUrl += (defaultWsUrl.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(wsToken);
+  }
 
   const wsInput = document.getElementById("ws-url-input");
   wsInput.value = defaultWsUrl;

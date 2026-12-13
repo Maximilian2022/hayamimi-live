@@ -9,9 +9,9 @@ import numpy as np
 import pytest
 
 # GPU モード用の依存は CI の標準構成に含まれない
-pytest.importorskip("torch")
-pytest.importorskip("transformers")
-pytest.importorskip("peft")
+pytest.importorskip("torch", exc_type=ImportError)
+pytest.importorskip("transformers", exc_type=ImportError)
+pytest.importorskip("peft", exc_type=ImportError)
 
 from scripts.speaker_lora import SpeakerLoRATrainer  # noqa: E402
 

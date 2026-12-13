@@ -38,6 +38,7 @@ if hasattr(sys.stderr, "reconfigure"):
 import asyncio
 import json
 import queue
+import secrets
 import socket
 import threading
 
@@ -63,7 +64,8 @@ FLUSH = object()
 
 AUDIO_QUEUE_MAXSIZE = 200
 
-
+
+
 try:
     import audio_timing
 except ImportError:
@@ -97,11 +99,13 @@ class IngestServer:
     ws_chunks() re-chunks that into fixed VAD windows.
     """
 
-    def __init__(self, host: str, port: int, sample_rate: int = 16000, subtitle_server=None):
+    def __init__(self, host: str, port: int, sample_rate: int = 16000, subtitle_server=None,
+                 auth_token: str | None = None):
         self.host = host
         self.port = port
         self.sample_rate = sample_rate
         self.subtitle_server = subtitle_server
+        self.auth_token = (auth_token or "").strip() or None
         self.audio_q: "queue.Queue[np.ndarray]" = queue.Queue(maxsize=AUDIO_QUEUE_MAXSIZE)
         self._active = False
         self._current_writer: asyncio.StreamWriter | None = None
@@ -184,6 +188,13 @@ class IngestServer:
                 await writer.drain()
                 writer.close()
                 return
+            if self.auth_token:
+                provided = req.get("token") or ""
+                if not secrets.compare_digest(provided, self.auth_token):
+                    writer.write(b"HTTP/1.1 401 Unauthorized\r\n\r\nInvalid or missing ingest token\r\n")
+                    await writer.drain()
+                    writer.close()
+                    return
             writer.write(build_handshake_response(req["key"]))
             await writer.drain()
         except (ConnectionError, asyncio.IncompleteReadError, OSError):

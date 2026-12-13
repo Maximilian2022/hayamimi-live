@@ -11,6 +11,7 @@ import base64
 import hashlib
 import os
 import struct
+from urllib.parse import parse_qs, urlsplit
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -42,7 +43,8 @@ def parse_handshake_request(head: bytes) -> dict | None:
     parts = lines[0].split()
     if len(parts) < 2:
         return None
-    method, path = parts[0], parts[1]
+    method, raw_target = parts[0], parts[1]
+    split = urlsplit(raw_target)
     headers = {}
     for line in lines[1:]:
         if not line or ":" not in line:
@@ -54,12 +56,21 @@ def parse_handshake_request(head: bytes) -> dict | None:
     key = headers.get("sec-websocket-key")
     if not key:
         return None
+    token = parse_qs(split.query).get("token", [None])[0]
+    if not token:
+        token = headers.get("x-hayamimi-token") or None
+    if not token:
+        auth = headers.get("authorization", "")
+        if auth.lower().startswith("bearer "):
+            token = auth[7:].strip() or None
     return {
         "method": method,
-        "path": path,
+        "path": split.path,
+        "query": split.query,
         "key": key,
         "origin": headers.get("origin"),
         "host": headers.get("host"),
+        "token": token,
     }
 
 
