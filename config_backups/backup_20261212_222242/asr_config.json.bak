@@ -1,0 +1,10 @@
+{
+  "lang": "ja",
+  "translate": [
+    "en",
+    "zh-tw",
+    "ko"
+  ],
+  "punctuate": true,
+  "dual_confirm": false
+}
