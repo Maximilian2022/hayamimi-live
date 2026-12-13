@@ -336,41 +336,71 @@ def _sha256_file(path: str) -> str:
     return digest.hexdigest()
 
 
-def download_haas_ja(folder: str = "haas-ja-onnx-int8dyn_mm", files: dict | None = None) -> None:
+def download_haas_ja(folder: str = "haas-ja-onnx-int8dyn_mm", files: dict | None = None, verify: bool = False) -> None:
     """Haas-ja-v1.0-dialogue quantized ONNX (unofficial export, Apache-2.0), pinned and hash-checked."""
     if files is None:
         files = HAAS_JA_FILES
     dest = os.path.join(MODELS_DIR, folder)
-    os.makedirs(dest, exist_ok=True)
     target_rev = _HAAS_PIN["revision"]
-    needs_meta_refresh = model_pins.read_marker(dest) != target_rev
-    updated_any = False
+    required_names = [os.path.basename(r) for r in files] + ["tokenizer.model", "NOTICE", "LICENSE"]
 
-    for remote, expected in files.items():
-        name = os.path.basename(remote)
-        path = os.path.join(dest, name)
-        if os.path.exists(path) and _sha256_file(path) == expected:
-            print(f"[skip] Haas-ja {name} (sha256 verified)")
-            continue
-        if os.path.exists(path):
-            print(f"[upd ] Haas-ja {name} (replacing outdated or corrupted file)")
-        else:
+    if (
+        not verify
+        and model_pins.read_marker(dest) == target_rev
+        and all(os.path.isfile(os.path.join(dest, n)) and os.path.getsize(os.path.join(dest, n)) > 0 for n in required_names)
+    ):
+        print(f"[skip] Haas-ja {folder} (revision {target_rev[:7]})")
+        return
+
+    staging = dest + ".download"
+    shutil.rmtree(staging, ignore_errors=True)
+    os.makedirs(staging, exist_ok=True)
+    try:
+        for remote, expected in files.items():
+            name = os.path.basename(remote)
+            existing = os.path.join(dest, name)
+            staged = os.path.join(staging, name)
+            if os.path.isfile(existing) and _sha256_file(existing) == expected:
+                print(f"[skip] Haas-ja {name} (sha256 verified)")
+                try:
+                    os.link(existing, staged)
+                except OSError:
+                    shutil.copy2(existing, staged)
+                continue
+            if os.path.exists(existing):
+                print(f"[upd ] Haas-ja {name} (replacing outdated or corrupted file)")
+            else:
+                print(f"[get ] Haas-ja {name}")
+            _download_to(f"{HAAS_JA_REPO}/{remote}", staged)
+            if _sha256_file(staged) != expected:
+                raise RuntimeError(f"Haas-ja hash mismatch: {remote}")
+
+        for name in ("tokenizer.model", "NOTICE", "LICENSE"):
             print(f"[get ] Haas-ja {name}")
-        _download_to(f"{HAAS_JA_REPO}/{remote}", path)
-        if _sha256_file(path) != expected:
-            os.remove(path)
-            raise RuntimeError(f"Haas-ja hash mismatch: {remote}")
-        updated_any = True
+            _download_to(f"{HAAS_JA_REPO}/{name}", os.path.join(staging, name))
 
-    for name in ("tokenizer.model", "NOTICE", "LICENSE"):
-        path = os.path.join(dest, name)
-        if needs_meta_refresh or updated_any or not os.path.exists(path) or os.path.getsize(path) == 0:
-            print(f"[get ] Haas-ja {name}")
-            _download_to(f"{HAAS_JA_REPO}/{name}", path)
-        else:
-            print(f"[skip] Haas-ja {name} (already present)")
+        model_pins.write_marker(staging, target_rev)
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
 
-    model_pins.write_marker(dest, target_rev)
+    backup = dest + ".old"
+    shutil.rmtree(backup, ignore_errors=True)
+    moved_old = False
+    try:
+        if os.path.isdir(dest):
+            os.replace(dest, backup)
+            moved_old = True
+        os.replace(staging, dest)
+    except Exception:
+        if moved_old and not os.path.exists(dest) and os.path.isdir(backup):
+            try:
+                os.replace(backup, dest)
+            except OSError:
+                pass
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    shutil.rmtree(backup, ignore_errors=True)
 
 
 def download_opt_ins(args) -> None:
@@ -389,10 +419,11 @@ def download_opt_ins(args) -> None:
             "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
             "Parakeet TDT 0.6B v2 (en-only, opt-in --en-tier v2)")
 
+    verify_haas = getattr(args, "verify", False)
     if getattr(args, "haas_ja", False):
-        download_haas_ja()
+        download_haas_ja(verify=verify_haas)
     if getattr(args, "haas_ja_npu", False):
-        download_haas_ja("haas-ja-onnx-npu", HAAS_JA_NPU_FILES)
+        download_haas_ja("haas-ja-onnx-npu", HAAS_JA_NPU_FILES, verify=verify_haas)
 
     if getattr(args, "whisper_dml", False):
         try:
@@ -512,6 +543,8 @@ def main():
     ap.add_argument("--haas-ja-npu", action="store_true",
                     help="also download the Haas-ja-v1.0-dialogue tier for the Intel NPU (~640MB), the Japanese "
                          "default in NPU mode. The launcher fetches it when starting in NPU mode.")
+    ap.add_argument("--verify", action="store_true",
+                    help="re-verify SHA-256 of pinned Haas-ja files even when revision marker matches")
     ap.add_argument("--punct-4class", action="store_true",
                      help="also download the opt-in 4-class ja punctuation model "
                           "(~40MB, see docs/eval/punct_retrain.md and --punct-model "

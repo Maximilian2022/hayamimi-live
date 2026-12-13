@@ -107,8 +107,8 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
     exit 1
 }
 
-# バージョン番号の解決 (version.txt 優先、フォールバック 2.6.0)
-$script:AppVersion = "2.6.0"
+# バージョン番号の解決 (version.txt 優先、フォールバック 2.6.1)
+$script:AppVersion = "2.6.1"
 $versionTxtFile = Join-Path $ProjectRoot "version.txt"
 if (Test-Path $versionTxtFile) {
     try {
@@ -746,15 +746,29 @@ function Ensure-HaasJaModel {
     $markerFile = Join-Path $modelDir ".hayamimi_revision"
 
     $expectedRev = $null
-    $pinState = Get-ModelPinStates | Where-Object { $_.Key -eq "haas-ja-onnx" } | Select-Object -First 1
-    if ($pinState) { $expectedRev = $pinState.Pin }
+    try {
+        $pinsFile = Join-Path $ProjectRoot "scripts\model_pins.json"
+        if (Test-Path $pinsFile) {
+            $expectedRev = (Get-Content -Path $pinsFile -Raw -Encoding UTF8 | ConvertFrom-Json).models.'haas-ja-onnx'.revision
+        }
+    } catch {}
 
     $currentRev = $null
     if (Test-Path $markerFile) {
         try { $currentRev = (Get-Content -Path $markerFile -Raw -Encoding UTF8).Trim() } catch {}
     }
 
-    $needsDownload = (-not (Test-Path $dataFile)) -or ((Get-Item $dataFile -ErrorAction SilentlyContinue).Length -lt $MinDataBytes) -or ($expectedRev -and ($currentRev -ne $expectedRev))
+    $requiredFiles = @("encoder.onnx", "encoder.onnx.data", "decoder_joint.onnx", "decoder_joint.onnx.data", "tokenizer.model")
+    $hasAllFiles = $true
+    foreach ($reqName in $requiredFiles) {
+        $reqItem = Get-Item (Join-Path $modelDir $reqName) -ErrorAction SilentlyContinue
+        if (-not $reqItem -or $reqItem.Length -le 0) {
+            $hasAllFiles = $false
+            break
+        }
+    }
+    $dataItem = Get-Item $dataFile -ErrorAction SilentlyContinue
+    $needsDownload = (-not $hasAllFiles) -or (-not $dataItem) -or ($dataItem.Length -lt $MinDataBytes) -or ($expectedRev -and ($currentRev -ne $expectedRev))
     if (-not $needsDownload) { return }
 
     if ((Test-Path $dataFile) -and $expectedRev -and ($currentRev -ne $expectedRev)) {
@@ -948,7 +962,7 @@ function Update-ContainerLogFile {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Hayamimi Live ランチャー (GUI v2.6.0)"
+        Title="Hayamimi Live ランチャー (GUI v2.6.1)"
         Height="780" Width="780"
         MinHeight="680" MinWidth="720"
         WindowStartupLocation="CenterScreen"
@@ -1026,7 +1040,7 @@ function Update-ContainerLogFile {
                         <TextBlock x:Name="GpuBadge" Text="⚡ GPU: 検出中..." FontSize="11" Foreground="#10B981" FontWeight="SemiBold"/>
                     </Border>
                     <Border Background="#1E1B4B" CornerRadius="12" Padding="10,5" Margin="0,0,8,0" BorderBrush="#4338CA" BorderThickness="1">
-                        <TextBlock x:Name="VersionBadge" Text="GUI v2.6.0" FontSize="11" Foreground="#A5B4FC" FontWeight="Bold" FontFamily="{StaticResource MonoFont}"/>
+                        <TextBlock x:Name="VersionBadge" Text="GUI v2.6.1" FontSize="11" Foreground="#A5B4FC" FontWeight="Bold" FontFamily="{StaticResource MonoFont}"/>
                     </Border>
                     <Border Background="#141B2D" CornerRadius="12" Padding="10,5" BorderBrush="#253350" BorderThickness="1">
                         <TextBlock x:Name="RuntimeBadge" Text="Python venv" FontSize="11" Foreground="#38BDF8" FontWeight="SemiBold"/>

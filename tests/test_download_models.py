@@ -123,7 +123,7 @@ def test_minimal_with_punct_4class_downloads_it(monkeypatch):
 
 
 def test_download_haas_ja_upgrades_stale_files_and_skips_current(tmp_path, monkeypatch):
-    """Existing outdated/corrupted files are replaced instead of crashing with hash mismatch."""
+    """Existing outdated/corrupted files are replaced atomically; current installs skip hashing unless verify=True."""
     import hashlib
 
     models = tmp_path / "models"
@@ -155,8 +155,52 @@ def test_download_haas_ja_upgrades_stale_files_and_skips_current(tmp_path, monke
     assert (dest / "encoder.onnx").read_bytes() == new_enc
     assert (dest / "NOTICE").read_bytes() == b"meta-NOTICE"
     assert (dest / ".hayamimi_revision").read_text(encoding="utf-8") == download_models._HAAS_PIN["revision"]
+    assert not (models / "haas-ja-onnx-int8dyn_mm.download").exists()
+    assert not (models / "haas-ja-onnx-int8dyn_mm.old").exists()
 
+    # verify=False: revision + required files match -> skips _sha256_file and downloads
     fetches.clear()
+    hash_calls = []
+    real_sha = download_models._sha256_file
+    monkeypatch.setattr(download_models, "_sha256_file", lambda p: (hash_calls.append(p), real_sha(p))[1])
     download_models.download_haas_ja()
     assert fetches == []
+    assert hash_calls == []
+
+    # verify=True: re-hashes existing files without re-downloading valid encoder, refreshes meta
+    download_models.download_haas_ja(verify=True)
+    assert len(hash_calls) == 1
+    assert fetches == ["tokenizer.model", "NOTICE", "LICENSE"]
+
+
+def test_download_haas_ja_keeps_existing_dir_on_corrupted_update(tmp_path, monkeypatch):
+    """A hash mismatch during staging must leave the working directory untouched."""
+    import hashlib
+
+    models = tmp_path / "models"
+    models.mkdir()
+    monkeypatch.setattr(download_models, "MODELS_DIR", str(models))
+
+    expected_enc = b"expected-bytes"
+    expected_hash = hashlib.sha256(expected_enc).hexdigest()
+    monkeypatch.setattr(download_models, "HAAS_JA_FILES", {"int8dyn_mm/encoder.onnx": expected_hash})
+    monkeypatch.setattr(download_models, "HAAS_JA_REPO", "https://example.invalid/repo")
+
+    dest = models / "haas-ja-onnx-int8dyn_mm"
+    dest.mkdir()
+    (dest / "encoder.onnx").write_bytes(b"working-old-bytes")
+    (dest / "NOTICE").write_bytes(b"working-notice")
+
+    def bad_download(url, out_path):
+        with open(out_path, "wb") as f:
+            f.write(b"corrupted-new-bytes")
+
+    monkeypatch.setattr(download_models, "_download_to", bad_download)
+
+    with pytest.raises(RuntimeError, match="hash mismatch"):
+        download_models.download_haas_ja()
+
+    assert (dest / "encoder.onnx").read_bytes() == b"working-old-bytes"
+    assert (dest / "NOTICE").read_bytes() == b"working-notice"
+    assert not (models / "haas-ja-onnx-int8dyn_mm.download").exists()
 

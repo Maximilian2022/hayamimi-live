@@ -72,9 +72,13 @@ def log_mel(samples: np.ndarray) -> tuple[np.ndarray, int]:
     audio = np.asarray(samples, np.float32)
     valid = len(audio) // _HOP
     audio = np.concatenate([audio[:1], audio[1:] - np.float32(0.97) * audio[:-1]])
-    audio = np.pad(audio, _N_FFT // 2)
+    audio = np.ascontiguousarray(np.pad(audio, _N_FFT // 2), dtype=np.float32)
     count = 1 + (len(audio) - _N_FFT) // _HOP
-    frames = audio[(np.arange(count) * _HOP)[:, None] + np.arange(_N_FFT)[None, :]]
+    frames = np.lib.stride_tricks.as_strided(
+        audio,
+        shape=(count, _N_FFT),
+        strides=(audio.strides[0] * _HOP, audio.strides[0]),
+    )
     spectrum = np.fft.rfft(frames * _WINDOW, axis=1)
     power = (spectrum.real**2 + spectrum.imag**2).astype(np.float32).T
     mel = np.log(_FILTERBANK @ power + np.float32(2**-24))
@@ -126,8 +130,13 @@ def split_at_quiet_points(samples: np.ndarray, max_samples: int) -> list[np.ndar
 
 
 class HaasJaRecognizer:
+    def _init_decoder_buffers(self) -> None:
+        self._target_length = np.array([1], np.int32)
+        self._targets = np.empty((1, 1), np.int32)
+
     def __init__(self, model_dir: str, threads: int = 4):
         options = ort.SessionOptions()
+        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         options.intra_op_num_threads = threads
         providers = ["CPUExecutionProvider"]
         self._encoder = ort.InferenceSession(os.path.join(model_dir, "encoder.onnx"), options, providers=providers)
@@ -135,13 +144,15 @@ class HaasJaRecognizer:
         # model_proto: SentencePiece cannot open a non-ASCII path on Windows.
         with open(os.path.join(model_dir, "tokenizer.model"), "rb") as f:
             self._tokenizer = spm.SentencePieceProcessor(model_proto=f.read())
+        self._init_decoder_buffers()
         self._lock = threading.Lock()
 
     def _step(self, frame, last, state1, state2):
+        self._targets[0, 0] = last
         out = self._decoder.run(None, {
             "encoder_outputs": frame,
-            "targets": np.array([[last]], np.int32),
-            "target_length": np.array([1], np.int32),
+            "targets": self._targets,
+            "target_length": self._target_length,
             "input_states_1": state1,
             "input_states_2": state2,
         })

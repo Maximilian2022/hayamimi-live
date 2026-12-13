@@ -157,3 +157,6 @@ cloud/downloads/
 *.webm
 *.m4a
 
+
+# ローカル設定バックアップ（OBSパスワード等の機密情報を含むため追跡禁止）
+config_backups/

@@ -1,6 +1,0 @@
-{
-  "enabled": false,
-  "onecomme_url": "http://127.0.0.1:11180/api/comments",
-  "comment_file_path": "",
-  "word_ttl_sec": 180.0
-}

@@ -1,7 +1,0 @@
-{
-  "enabled": true,
-  "highpass_enabled": true,
-  "noise_suppress_enabled": true,
-  "agc_compressor_enabled": true,
-  "deesser_enabled": false
-}

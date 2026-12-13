@@ -150,7 +150,7 @@ def prepare_in_subprocess(model_dir: str, out_dir: str, timeout_sec: float = 900
 class HaasNpuRecognizer(HaasJaRecognizer):
     """Stands in for sherpa_onnx.OfflineRecognizer in asr_engine's ja tier."""
 
-    def __init__(self, model_dir: str, out_dir: str):
+    def __init__(self, model_dir: str, out_dir: str, threads: int = 2):
         import onnxruntime as ort
         import openvino as ov
         import sentencepiece as spm
@@ -158,11 +158,13 @@ class HaasNpuRecognizer(HaasJaRecognizer):
         with open(os.path.join(out_dir, BLOB_FILENAME), "rb") as f:
             self._request = ov.Core().import_model(f.read(), "NPU").create_infer_request()
         options = ort.SessionOptions()
-        options.intra_op_num_threads = 1
+        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        options.intra_op_num_threads = threads
         self._decoder = ort.InferenceSession(os.path.join(model_dir, "decoder_joint.onnx"), options, providers=["CPUExecutionProvider"])
         # model_proto: SentencePiece cannot open a non-ASCII path on Windows.
         with open(os.path.join(model_dir, "tokenizer.model"), "rb") as f:
             self._tokenizer = spm.SentencePieceProcessor(model_proto=f.read())
+        self._init_decoder_buffers()
         self._lock = threading.Lock()
         # The first request is slow, so it should not land on real speech.
         self._transcribe(np.zeros(16000, dtype=np.float32))

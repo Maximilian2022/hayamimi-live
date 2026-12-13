@@ -1117,7 +1117,7 @@ class RoutedASR:
         # wait out the whole preload, only whatever single load is already
         # inside sherpa-onnx's C++ constructor. A plain bool read needs no
         # lock (one pointer store under the GIL).
-        if self._punctuate and not self._closed:
+        if self._punctuate and not self._closed and self._ja_model not in ("haas", "haas_npu"):
             self.punct  # first: ja finals need this almost immediately
         if self._closed:
             return
