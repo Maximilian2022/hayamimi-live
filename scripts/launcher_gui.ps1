@@ -1,4 +1,4 @@
-# =============================================================================
+﻿# =============================================================================
 # Hayamimi Live (早耳 Live) ランチャー GUI
 # =============================================================================
 
@@ -107,8 +107,8 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
     exit 1
 }
 
-# バージョン番号の解決 (version.txt 優先、フォールバック 2.6.2)
-$script:AppVersion = "2.6.2"
+# バージョン番号の解決 (version.txt 優先、フォールバック 2.6.3)
+$script:AppVersion = "2.6.3"
 $versionTxtFile = Join-Path $ProjectRoot "version.txt"
 if (Test-Path $versionTxtFile) {
     try {
@@ -723,11 +723,13 @@ function Test-ModelsReady {
     $modelsDir = Join-Path $ProjectRoot "models"
     $coreRzKey = Join-Path $modelsDir "sherpa-onnx-zipformer-ja-en-reazonspeech-2025-01-17\tokens.txt"
     $coreLidKey = Join-Path $modelsDir "sherpa-onnx-whisper-tiny\tiny-tokens.txt"
+    $vadKey = Join-Path $modelsDir "silero_vad.onnx"
     $fuguKey = Join-Path $modelsDir "mojicast-fugumt-ja-en-ct2\source.spm"
     $m2mKey = Join-Path $modelsDir "mojicast-m2m100-ct2\model.bin"
     $punct4Key = Join-Path $modelsDir "punct-ja-4class-permissive\punct_4class.onnx"
     return (Test-Path $coreRzKey) -and ((Get-Item $coreRzKey -Force).Length -gt 0) -and `
            (Test-Path $coreLidKey) -and ((Get-Item $coreLidKey -Force).Length -gt 0) -and `
+           (Test-Path $vadKey) -and ((Get-Item $vadKey -Force).Length -ge 2000000) -and `
            (Test-Path $fuguKey) -and ((Get-Item $fuguKey -Force).Length -gt 0) -and `
            (Test-Path $m2mKey) -and ((Get-Item $m2mKey -Force).Length -gt 0) -and `
            (Test-Path $punct4Key) -and ((Get-Item $punct4Key -Force).Length -gt 0)
@@ -962,7 +964,7 @@ function Update-ContainerLogFile {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Hayamimi Live ランチャー (GUI v2.6.2)"
+        Title="Hayamimi Live ランチャー (GUI v2.6.3)"
         Height="780" Width="780"
         MinHeight="680" MinWidth="720"
         WindowStartupLocation="CenterScreen"
@@ -1040,7 +1042,7 @@ function Update-ContainerLogFile {
                         <TextBlock x:Name="GpuBadge" Text="⚡ GPU: 検出中..." FontSize="11" Foreground="#10B981" FontWeight="SemiBold"/>
                     </Border>
                     <Border Background="#1E1B4B" CornerRadius="12" Padding="10,5" Margin="0,0,8,0" BorderBrush="#4338CA" BorderThickness="1">
-                        <TextBlock x:Name="VersionBadge" Text="GUI v2.6.2" FontSize="11" Foreground="#A5B4FC" FontWeight="Bold" FontFamily="{StaticResource MonoFont}"/>
+                        <TextBlock x:Name="VersionBadge" Text="GUI v2.6.3" FontSize="11" Foreground="#A5B4FC" FontWeight="Bold" FontFamily="{StaticResource MonoFont}"/>
                     </Border>
                     <Border Background="#141B2D" CornerRadius="12" Padding="10,5" BorderBrush="#253350" BorderThickness="1">
                         <TextBlock x:Name="RuntimeBadge" Text="Python venv" FontSize="11" Foreground="#38BDF8" FontWeight="SemiBold"/>

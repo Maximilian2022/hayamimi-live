@@ -42,7 +42,7 @@ zh/yue の仲裁、文字種による再デコードのすべてが `transcribe(
 | 認識器 decoder | `.../decoder-epoch-35-avg-1.int8.onnx` | 1,308,690 | `d0179db78a2e65445c5c3dc41e94c62068fc539fe4e45060e32f438cca76432f` | 同上 |
 | 認識器 joiner | `.../joiner-epoch-35-avg-1.int8.onnx` | 1,033,417 | `c7f4ba40a8ae307a6c30b5c06e2570add04466bcb45bab62699f0ec5d00ed495` | 同上 |
 | 認識器 tokens | `.../tokens.txt` | 26,631 | `144f8a4f639373a1bdf7eabb2437482ef64b0cc5db24ad27cce65f293e4faa24` | 同上 |
-| VAD | `silero_vad.onnx` | 643,854 | `9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6` | MIT / [snakers4/silero-vad](https://github.com/snakers4/silero-vad)、パッケージングは k2-fsa/sherpa-onnx |
+| VAD | `silero_vad.onnx` | 2,313,101 | `6b99cbfd39246b6706f98ec13c7c50c6b299181f2474fa05cbc8046acc274396` | MIT / [snakers4/silero-vad](https://github.com/snakers4/silero-vad)、パッケージングは k2-fsa/sherpa-onnx |
 | 句読点 モデル (fp32) | `mojicast-punct-onnx/punct_bert.onnx` | 363,501,157 | `4ed3c28ede4792526c6abab9101a3b6c304ab09fd0bda4e318e0acb2b7008e63` | Apache-2.0 / 本体 [tohoku-nlp/bert-base-japanese-char-v3](https://huggingface.co/tohoku-nlp/bert-base-japanese-char-v3) + ヘッド [bobfromjapan/bert_japanese_punctuation](https://huggingface.co/bobfromjapan/bert_japanese_punctuation)、ONNX 化 [ishiki-emo/mojicast-punct-onnx](https://huggingface.co/ishiki-emo/mojicast-punct-onnx) |
 | 句読点 vocab | `mojicast-punct-onnx/vocab.txt` | 27,928 | `57411bcac5e9559f2aa4d316a2217289048cb40fe23187b02a81aeb3e5d61cf3` | 同上 |
 

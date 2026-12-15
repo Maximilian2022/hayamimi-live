@@ -204,3 +204,71 @@ def test_download_haas_ja_keeps_existing_dir_on_corrupted_update(tmp_path, monke
     assert (dest / "NOTICE").read_bytes() == b"working-notice"
     assert not (models / "haas-ja-onnx-int8dyn_mm.download").exists()
 
+
+def test_download_file_upgrades_stale_and_skips_matching(tmp_path, monkeypatch):
+    """Outdated/size-mismatched single-file models are atomically replaced; matching ones are skipped."""
+    import hashlib
+
+    dest = tmp_path / "silero_vad.onnx"
+    dest.write_bytes(b"old-v4-bytes")
+
+    new_bytes = b"new-silero-v5-bytes"
+    new_hash = hashlib.sha256(new_bytes).hexdigest()
+    fetches = []
+
+    def fake_download(url, out_path):
+        fetches.append(out_path)
+        with open(out_path, "wb") as f:
+            f.write(new_bytes)
+
+    monkeypatch.setattr(download_models, "_download_to", fake_download)
+
+    download_models.download_file(
+        "https://example.invalid/silero_vad_v5.onnx",
+        str(dest),
+        "Silero VAD v5",
+        expected_sha256=new_hash,
+        expected_size=len(new_bytes),
+    )
+    assert len(fetches) == 1
+    assert dest.read_bytes() == new_bytes
+    assert not (tmp_path / "silero_vad.onnx.part").exists()
+
+    # Subsequent call with matching size and hash skips re-downloading.
+    download_models.download_file(
+        "https://example.invalid/silero_vad_v5.onnx",
+        str(dest),
+        "Silero VAD v5",
+        expected_sha256=new_hash,
+        expected_size=len(new_bytes),
+    )
+    assert len(fetches) == 1
+
+
+def test_download_file_preserves_existing_file_on_hash_mismatch(tmp_path, monkeypatch):
+    """A hash mismatch after download must fail loudly without overwriting the working file."""
+    import hashlib
+
+    dest = tmp_path / "silero_vad.onnx"
+    dest.write_bytes(b"working-v4-bytes")
+    expected_hash = hashlib.sha256(b"expected-v5-bytes").hexdigest()
+
+    def bad_download(url, out_path):
+        with open(out_path, "wb") as f:
+            f.write(b"corrupted-v5-bytes")
+
+    monkeypatch.setattr(download_models, "_download_to", bad_download)
+
+    with pytest.raises(RuntimeError, match="hash mismatch"):
+        download_models.download_file(
+            "https://example.invalid/silero_vad_v5.onnx",
+            str(dest),
+            "Silero VAD v5",
+            expected_sha256=expected_hash,
+            expected_size=len(b"corrupted-v5-bytes"),
+        )
+
+    assert dest.read_bytes() == b"working-v4-bytes"
+    assert not (tmp_path / "silero_vad.onnx.part").exists()
+
+

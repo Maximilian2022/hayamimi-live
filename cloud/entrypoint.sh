@@ -13,8 +13,8 @@ mkdir -p "$MODELS_DIR" "/app/data"
 DOWNLOAD_ARGS=("--minimal" "--haas-ja" "--translators")
 NEED_DOWNLOAD=0
 
-# 1. 必須コアモデル (ReazonSpeech, Silero VAD)
-if [ ! -d "$REAZON_DIR" ] || [ ! -f "$VAD_FILE" ]; then
+# 1. 必須コアモデル (ReazonSpeech, Silero VAD v5)
+if [ ! -d "$REAZON_DIR" ] || [ ! -f "$VAD_FILE" ] || [ "$(wc -c < "$VAD_FILE")" -lt 2000000 ]; then
     NEED_DOWNLOAD=1
 fi
 

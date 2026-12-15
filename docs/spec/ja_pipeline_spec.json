@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/dump_ja_config.py",
-  "generated_at": "2026-09-04T02:48:05Z",
+  "generated_at": "2026-12-15T14:40:04Z",
   "schema_version": 1,
   "describes": "docs/spec/ja_pipeline.md",
   "config": {
@@ -155,8 +155,8 @@
     "vad": {
       "file": "silero_vad.onnx",
       "present": true,
-      "bytes": 643854,
-      "sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
+      "bytes": 2313101,
+      "sha256": "6b99cbfd39246b6706f98ec13c7c50c6b299181f2474fa05cbc8046acc274396"
     },
     "punctuation.model": {
       "file": "mojicast-punct-onnx/punct_bert.onnx",
@@ -170,6 +170,6 @@
       "bytes": 27928,
       "sha256": "57411bcac5e9559f2aa4d316a2217289048cb40fe23187b02a81aeb3e5d61cf3"
     },
-    "_total_bytes": 437418086
+    "_total_bytes": 439087333
   }
 }

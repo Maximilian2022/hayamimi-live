@@ -12,7 +12,7 @@ MODELS_DIR="/app/models"
 DOWNLOAD_ARGS=("--minimal")
 NEED_DOWNLOAD=0
 
-if [ ! -d "$MODELS_DIR" ] || [ -z "$(ls -A "$MODELS_DIR" 2>/dev/null)" ] || [ ! -d "$MODELS_DIR/sherpa-onnx-zipformer-ja-en-reazonspeech-2025-01-17" ]; then
+if [ ! -d "$MODELS_DIR" ] || [ -z "$(ls -A "$MODELS_DIR" 2>/dev/null)" ] || [ ! -d "$MODELS_DIR/sherpa-onnx-zipformer-ja-en-reazonspeech-2025-01-17" ] || [ ! -f "$MODELS_DIR/silero_vad.onnx" ] || [ "$(wc -c < "$MODELS_DIR/silero_vad.onnx")" -lt 2000000 ]; then
     NEED_DOWNLOAD=1
 fi
 

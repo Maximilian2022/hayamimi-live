@@ -18,7 +18,7 @@ weights** -- one of them is share-alike, not permissive.
 | `sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8` (Parakeet TDT 0.6B v2, en-only; opt-in via `--en-tier v2` / `download_models.py --en-parakeet-v2`, see `docs/eval/en_candidates.md`) | NVIDIA | CC-BY-4.0 | [nvidia/parakeet-tdt-0.6b-v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2), packaged by k2-fsa/sherpa-onnx |
 | `omnilingual-300m-ctc-int8` (Meta Omnilingual ASR 300M CTC, ~1600-language fallback) | Meta AI | Apache-2.0 | [facebook/omniASR-CTC-300M](https://huggingface.co/facebook/omniASR-CTC-300M) / [facebookresearch/omnilingual-asr](https://github.com/facebookresearch/omnilingual-asr), ONNX export packaged by k2-fsa/sherpa-onnx |
 | `sherpa-onnx-whisper-tiny` (spoken-language ID) | OpenAI | MIT | [openai/whisper](https://github.com/openai/whisper), ONNX export packaged by k2-fsa/sherpa-onnx |
-| `silero_vad.onnx` (voice activity detection) | Silero Team | MIT | [snakers4/silero-vad](https://github.com/snakers4/silero-vad), packaged by k2-fsa/sherpa-onnx |
+| `silero_vad.onnx` (Silero VAD v5, voice activity detection) | Silero Team | MIT | [snakers4/silero-vad](https://github.com/snakers4/silero-vad), packaged by k2-fsa/sherpa-onnx |
 | `campplus_sv.onnx` (CAM++ speaker embedding, `--speakers`) | Alibaba DAMO Academy / 3D-Speaker | Apache-2.0 | [modelscope/3D-Speaker](https://github.com/modelscope/3D-Speaker), packaged by k2-fsa/sherpa-onnx |
 
 ## Text models

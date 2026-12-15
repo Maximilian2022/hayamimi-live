@@ -54,6 +54,10 @@ SPEAKER_TAG = "speaker-recongition-models"
 SEGMENTATION_TAG = "speaker-segmentation-models"
 HF_RESOLVE = "https://huggingface.co/{repo}/resolve/main/{path}"
 
+SILERO_VAD_URL = f"{GITHUB_RELEASES}/{ASR_TAG}/silero_vad_v5.onnx"
+SILERO_VAD_SIZE = 2313101
+SILERO_VAD_SHA256 = "6b99cbfd39246b6706f98ec13c7c50c6b299181f2474fa05cbc8046acc274396"
+
 
 def _human(n: int) -> str:
     for unit in ("B", "KB", "MB", "GB"):
@@ -130,13 +134,54 @@ def _fetch_bytes(url: str, max_retries: int = 3) -> bytes:
                 raise
 
 
-def download_file(url: str, dest_path: str, label: str) -> None:
+def download_file(
+    url: str,
+    dest_path: str,
+    label: str,
+    expected_sha256: str | None = None,
+    expected_size: int | None = None,
+) -> None:
     """Single-file model (e.g. silero_vad.onnx, campplus_sv.onnx)."""
     if os.path.exists(dest_path) and os.path.getsize(dest_path) > 0:
-        print(f"[skip] {label} (already present: {dest_path})")
-        return
+        size_ok = expected_size is None or os.path.getsize(dest_path) == expected_size
+        hash_ok = expected_sha256 is None or _sha256_file(dest_path).lower() == expected_sha256.lower()
+        if size_ok and hash_ok:
+            print(f"[skip] {label} (already present: {dest_path})")
+            return
+        print(f"[update] {label} outdated or corrupted; re-fetching -> {dest_path}")
+
     print(f"[get ] {label}")
-    _download_to(url, dest_path)
+    if expected_sha256 is None and expected_size is None:
+        _download_to(url, dest_path)
+        return
+
+    parent = os.path.dirname(dest_path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp_path = dest_path + ".part"
+    if os.path.exists(tmp_path):
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+    try:
+        _download_to(url, tmp_path)
+        if expected_size is not None:
+            actual_size = os.path.getsize(tmp_path)
+            if actual_size != expected_size:
+                raise RuntimeError(f"{label} size mismatch: expected {expected_size}, got {actual_size}")
+        if expected_sha256 is not None:
+            actual_hash = _sha256_file(tmp_path).lower()
+            if actual_hash != expected_sha256.lower():
+                raise RuntimeError(f"{label} hash mismatch: expected {expected_sha256}, got {actual_hash}")
+        os.replace(tmp_path, dest_path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
 
 
 def download_and_extract_tarbz2(url: str, dest_dir: str, label: str) -> None:
@@ -582,9 +627,12 @@ def main():
         "whisper-tiny (spoken-language ID)")
 
     download_file(
-        f"{GITHUB_RELEASES}/{ASR_TAG}/silero_vad.onnx",
+        SILERO_VAD_URL,
         os.path.join(MODELS_DIR, "silero_vad.onnx"),
-        "Silero VAD")
+        "Silero VAD v5",
+        expected_sha256=SILERO_VAD_SHA256,
+        expected_size=SILERO_VAD_SIZE,
+    )
 
     # Punctuation model: only the fp32 export. The int8 export on this HF repo
     # (punct_bert.int8.onnx) was found non-functional (near-constant logits)
