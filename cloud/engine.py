@@ -26,6 +26,10 @@ from cloud.config import MODELS_DIR
 logger = logging.getLogger("hayamimi.cloud.engine")
 
 SAMPLE_RATE = 16000
+PARTIAL_EVERY_S = 0.5
+PARTIAL_SLOW_EVERY_S = 1.0
+PARTIAL_SLOW_AFTER_S = 4.0
+PARTIAL_WINDOW_S = 5.0
 VAD_MODEL_PATH = os.path.join(MODELS_DIR, "silero_vad.onnx")
 REAZON_DIR = os.path.join(MODELS_DIR, "sherpa-onnx-zipformer-ja-en-reazonspeech-2025-01-17")
 HAAS_DIR = os.path.join(MODELS_DIR, "haas-ja-onnx-int8dyn_mm")
@@ -240,22 +244,26 @@ class UserVadSession:
         self.vad.accept_waveform(chunk)
         self.audio_pos += len(chunk) / SAMPLE_RATE
 
-        # 1. 発話中のリアルタイム追随字幕 (ドラフト認識: 0.4秒間隔)
-        if self.vad.is_speech_detected() and (self.audio_pos - self.last_partial_pos) >= 0.40:
+        # 1. 発話中のリアルタイム追随字幕 (P-2 ハイブリッド: 窓5秒上限 + 4秒超は1秒間隔へ緩和)
+        if self.vad.is_speech_detected() and (self.audio_pos - self.last_partial_pos) >= PARTIAL_EVERY_S:
             try:
                 cur_segment = self.vad.current_segment
                 cur_samples = np.array(cur_segment.samples, dtype=np.float32)
-                if len(cur_samples) > int(8.0 * SAMPLE_RATE):
-                    cur_samples = cur_samples[-int(8.0 * SAMPLE_RATE):]
+                speech_dur_s = len(cur_samples) / SAMPLE_RATE
+                required_interval = PARTIAL_SLOW_EVERY_S if speech_dur_s >= PARTIAL_SLOW_AFTER_S else PARTIAL_EVERY_S
+                if (self.audio_pos - self.last_partial_pos) >= required_interval:
+                    max_samples = int(PARTIAL_WINDOW_S * SAMPLE_RATE)
+                    if len(cur_samples) > max_samples:
+                        cur_samples = cur_samples[-max_samples:]
 
-                if len(cur_samples) >= int(0.25 * SAMPLE_RATE):
-                    t_draft = time.perf_counter()
-                    draft_text, _ = self.asr_engine.transcribe(cur_samples, SAMPLE_RATE, model=self.model_choice)
-                    draft_ms = (time.perf_counter() - t_draft) * 1000
-                    if draft_text and draft_text != self.last_draft_text:
-                        self.last_draft_text = draft_text
-                        self.on_transcript(draft_text, False, False, draft_ms, self.last_client_ts)
-                    self.last_partial_pos = self.audio_pos
+                    if len(cur_samples) >= int(0.25 * SAMPLE_RATE):
+                        t_draft = time.perf_counter()
+                        draft_text, _ = self.asr_engine.transcribe(cur_samples, SAMPLE_RATE, model=self.model_choice)
+                        draft_ms = (time.perf_counter() - t_draft) * 1000
+                        if draft_text and draft_text != self.last_draft_text:
+                            self.last_draft_text = draft_text
+                            self.on_transcript(draft_text, False, False, draft_ms, self.last_client_ts)
+                        self.last_partial_pos = self.audio_pos
             except Exception as e:
                 logger.debug("Partial transcription error: %s", e)
 

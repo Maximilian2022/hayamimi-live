@@ -370,3 +370,93 @@ def test_b10_ws_token_persistence_and_mic_injection():
             srv._httpd.server_close()
 
 
+def test_cloud_p2_partial_window_and_slow_interval(monkeypatch):
+    """P-2 (Cloud): partial caps at 5.0s and slows to 1.0s interval once speech >= 4.0s."""
+    from types import SimpleNamespace
+    import numpy as np
+    import sherpa_onnx
+    import cloud.engine as ce
+
+    assert ce.PARTIAL_EVERY_S == 0.5
+    assert ce.PARTIAL_SLOW_EVERY_S == 1.0
+    assert ce.PARTIAL_SLOW_AFTER_S == 4.0
+    assert ce.PARTIAL_WINDOW_S == 5.0
+
+    class _FakeVad:
+        def __init__(self, *args, **kwargs):
+            self.speech = True
+            self.cur = np.zeros(0, dtype=np.float32)
+            self.finals = []
+
+        def accept_waveform(self, chunk):
+            pass
+
+        def is_speech_detected(self):
+            return self.speech
+
+        @property
+        def current_segment(self):
+            return SimpleNamespace(samples=self.cur)
+
+        def empty(self):
+            return len(self.finals) == 0
+
+        @property
+        def front(self):
+            return SimpleNamespace(samples=self.finals[0])
+
+        def pop(self):
+            self.finals.pop(0)
+
+        def reset(self):
+            self.finals.clear()
+
+    vad_box = {}
+
+    def fake_vad_ctor(cfg, buffer_size_in_seconds=30.0):
+        v = _FakeVad()
+        vad_box["vad"] = v
+        return v
+
+    monkeypatch.setattr(sherpa_onnx, "SileroVadModelConfig", lambda **kw: SimpleNamespace(**kw))
+    monkeypatch.setattr(sherpa_onnx, "VadModelConfig", lambda **kw: SimpleNamespace(**kw))
+    monkeypatch.setattr(sherpa_onnx, "VoiceActivityDetector", fake_vad_ctor)
+
+    calls = []
+
+    class _FakeAsr:
+        def transcribe(self, samples, sample_rate=16000, model="haas"):
+            calls.append(len(samples))
+            return f"len={len(samples)}", True
+
+    events = []
+    sess = ce.UserVadSession(
+        user_id="u1",
+        asr_engine=_FakeAsr(),
+        on_transcript=lambda text, is_final, has_punct, lat, ts: events.append((text, is_final)),
+    )
+    vad = vad_box["vad"]
+
+    # 1) Short speech (2.0s) after 0.5s -> runs partial without window cap
+    vad.cur = np.zeros(int(2.0 * ce.SAMPLE_RATE), dtype=np.float32)
+    sess.process_audio_chunk(np.zeros(int(0.5 * ce.SAMPLE_RATE), dtype=np.float32))
+    assert calls == [32000]
+
+    # 2) Long speech (6.0s) after +0.5s -> skipped because < PARTIAL_SLOW_EVERY_S (1.0s)
+    vad.cur = np.zeros(int(6.0 * ce.SAMPLE_RATE), dtype=np.float32)
+    sess.process_audio_chunk(np.zeros(int(0.5 * ce.SAMPLE_RATE), dtype=np.float32))
+    assert calls == [32000]
+
+    # 3) Another +0.5s (total +1.0s) -> runs partial capped to 5.0s (80,000 samples)
+    sess.process_audio_chunk(np.zeros(int(0.5 * ce.SAMPLE_RATE), dtype=np.float32))
+    assert calls == [32000, 80000]
+
+    # 4) Final segment (6.0s) -> transcribed at full 96,000 samples without cap
+    vad.speech = False
+    vad.finals.append(np.zeros(int(6.0 * ce.SAMPLE_RATE), dtype=np.float32))
+    sess.process_audio_chunk(np.zeros(int(0.1 * ce.SAMPLE_RATE), dtype=np.float32))
+    assert calls == [32000, 80000, 96000]
+    assert events[-1] == ("len=96000", True)
+
+
+
