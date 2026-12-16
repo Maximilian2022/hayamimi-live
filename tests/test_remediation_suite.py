@@ -498,5 +498,105 @@ def test_small100_token_format_and_zh_cache(monkeypatch, tmp_path):
     assert "target_prefix" not in kwargs
 
 
+def test_dockerignore_excludes_venvs_and_caches():
+    """Docker build context ignores heavy local virtualenvs, tests, backups, and logs."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    dockerignore = (root / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    entries = {line.strip() for line in dockerignore if line.strip() and not line.strip().startswith("#")}
+    for expected in (".venv_gpu", ".venv*", "tests/", "config_backups/", ".pytest_cache/", "*.log"):
+        assert expected in entries
+
+
+def test_wslc_container_image_stamp_lifecycle(tmp_path):
+    """PowerShell AST syntax check and container image fingerprint/stamp update detection."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    ps_exe = shutil.which("pwsh") or shutil.which("powershell")
+    if not ps_exe:
+        pytest.skip("PowerShell not available")
+
+    root = Path(__file__).resolve().parent.parent
+    gui_ps1 = root / "scripts" / "launcher_gui.ps1"
+    raw_bytes = gui_ps1.read_bytes()
+    assert raw_bytes.startswith(b"\xef\xbb\xbf"), "launcher_gui.ps1 must keep UTF-8 BOM"
+
+    proj = tmp_path / "proj"
+    (proj / "scripts").mkdir(parents=True)
+    (proj / "config").mkdir(parents=True)
+    (proj / "version.txt").write_text("2.6.5\n", encoding="utf-8")
+    (proj / "Dockerfile").write_text("FROM python:3.14-slim\n", encoding="utf-8")
+    (proj / "requirements.txt").write_text("ctranslate2==4.8.1\n", encoding="utf-8")
+    (proj / "entrypoint.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    (proj / "scripts" / "model_pins.json").write_text('{"models": {}}\n', encoding="utf-8")
+    (proj / "scripts" / "app.py").write_text("print('v1')\n", encoding="utf-8")
+
+    stamp_file = proj / "config" / "container_image_stamp.json"
+    driver = tmp_path / "test_driver.ps1"
+    driver.write_text(
+        f"""
+$ErrorActionPreference = 'Stop'
+$guiPath = '{str(gui_ps1).replace("'", "''")}'
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($guiPath, [ref]$null, [ref]$errors)
+if ($errors -and $errors.Count -gt 0) {{
+    throw "Parse errors in launcher_gui.ps1: $($errors | Out-String)"
+}}
+
+$ProjectRoot = '{str(proj).replace("'", "''")}'
+$ImageName = 'hayamimi:latest'
+$script:AppVersion = '2.6.5'
+$script:ContainerStampFile = '{str(stamp_file).replace("'", "''")}'
+$script:MockImageExists = $false
+function Test-HayamimiImageExists {{ return $script:MockImageExists }}
+function Write-AppLog {{ param([string]$Message, [string]$Level = 'INFO') }}
+
+$wanted = @('Get-ContainerSourceFingerprint', 'Get-ContainerImageStamp', 'Write-ContainerImageStamp', 'Test-ContainerImageUpToDate')
+$funcs = $ast.FindAll({{ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and ($wanted -contains $n.Name) }}, $true)
+if ($funcs.Count -ne $wanted.Count) {{
+    throw "Missing expected functions: found $($funcs.Count)"
+}}
+foreach ($fn in $funcs) {{
+    Invoke-Expression $fn.Extent.Text
+}}
+
+$r1 = Test-ContainerImageUpToDate
+if ($r1.upToDate -or $r1.reason -ne 'no_image') {{ throw "Expected no_image, got $($r1.reason)" }}
+
+$script:MockImageExists = $true
+$r2 = Test-ContainerImageUpToDate
+if ($r2.upToDate -or $r2.reason -ne 'no_stamp') {{ throw "Expected no_stamp, got $($r2.reason)" }}
+
+Write-ContainerImageStamp
+$r3 = Test-ContainerImageUpToDate
+if (-not $r3.upToDate -or $r3.reason -ne 'current') {{ throw "Expected current, got $($r3.reason)" }}
+
+[System.IO.File]::WriteAllText('{str((proj / "scripts" / "app.py")).replace("'", "''")}', "print('v2')`n")
+$r4 = Test-ContainerImageUpToDate
+if ($r4.upToDate -or $r4.reason -ne 'source_changed') {{ throw "Expected source_changed, got $($r4.reason)" }}
+
+Write-ContainerImageStamp
+[System.IO.File]::WriteAllText('{str((proj / "version.txt")).replace("'", "''")}', "2.6.6`n")
+$r5 = Test-ContainerImageUpToDate
+if ($r5.upToDate -or $r5.reason -ne 'version_mismatch') {{ throw "Expected version_mismatch, got $($r5.reason)" }}
+Write-Output 'PS_STAMP_TEST_OK'
+""",
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        [ps_exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(driver)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    assert proc.returncode == 0, f"stderr: {proc.stderr}\nstdout: {proc.stdout}"
+    assert "PS_STAMP_TEST_OK" in proc.stdout
+
+
+
 
 

@@ -107,8 +107,8 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
     exit 1
 }
 
-# バージョン番号の解決 (version.txt 優先、フォールバック 2.6.5)
-$script:AppVersion = "2.6.5"
+# バージョン番号の解決 (version.txt 優先、フォールバック 2.6.6)
+$script:AppVersion = "2.6.6"
 $versionTxtFile = Join-Path $ProjectRoot "version.txt"
 if (Test-Path $versionTxtFile) {
     try {
@@ -275,6 +275,9 @@ function Write-AppLogBatch {
 
 # --- トラブルシュート用ヘルパー ---
 $script:UpdateStateFile = Join-Path (Join-Path $ProjectRoot "config") "update_state.txt"
+$script:ContainerStampFile = Join-Path (Join-Path $ProjectRoot "config") "container_image_stamp.json"
+$script:WslcBannerAction = "InstallWslc"
+$script:PendingBuildFingerprint = $null
 
 # git を実行し、標準出力・標準エラー・終了コードを返す
 function Invoke-GitCapture {
@@ -964,7 +967,7 @@ function Update-ContainerLogFile {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Hayamimi Live ランチャー (GUI v2.6.5)"
+        Title="Hayamimi Live ランチャー (GUI v2.6.6)"
         Height="780" Width="780"
         MinHeight="680" MinWidth="720"
         WindowStartupLocation="CenterScreen"
@@ -1042,7 +1045,7 @@ function Update-ContainerLogFile {
                         <TextBlock x:Name="GpuBadge" Text="⚡ GPU: 検出中..." FontSize="11" Foreground="#10B981" FontWeight="SemiBold"/>
                     </Border>
                     <Border Background="#1E1B4B" CornerRadius="12" Padding="10,5" Margin="0,0,8,0" BorderBrush="#4338CA" BorderThickness="1">
-                        <TextBlock x:Name="VersionBadge" Text="GUI v2.6.5" FontSize="11" Foreground="#A5B4FC" FontWeight="Bold" FontFamily="{StaticResource MonoFont}"/>
+                        <TextBlock x:Name="VersionBadge" Text="GUI v2.6.6" FontSize="11" Foreground="#A5B4FC" FontWeight="Bold" FontFamily="{StaticResource MonoFont}"/>
                     </Border>
                     <Border Background="#141B2D" CornerRadius="12" Padding="10,5" BorderBrush="#253350" BorderThickness="1">
                         <TextBlock x:Name="RuntimeBadge" Text="Python venv" FontSize="11" Foreground="#38BDF8" FontWeight="SemiBold"/>
@@ -1752,10 +1755,37 @@ function Update-WslcBannerState {
     $script:VirtDiag = Get-VirtualizationDiagnostic
 
     if ($script:WslcCmd -and $script:VirtDiag.IsReady) {
-        if ($wslcAlertBanner) { $wslcAlertBanner.Visibility = "Collapsed" }
+        $imgState = Test-ContainerImageUpToDate
+        if ($imgState.upToDate) {
+            $script:WslcBannerAction = "None"
+            if ($wslcAlertBanner) { $wslcAlertBanner.Visibility = "Collapsed" }
+            return $true
+        }
+
+        if ($imgState.reason -eq "no_image") {
+            $script:WslcBannerAction = "BuildImage"
+            if ($wslcAlertBanner) {
+                $wslcAlertBanner.Visibility = "Visible"
+                if ($wslcAlertTitle) { $wslcAlertTitle.Text = "⚠ コンテナイメージが未構築です" }
+                if ($wslcAlertDesc) { $wslcAlertDesc.Text = "初回利用前に hayamimi コンテナイメージ (v$($imgState.currentVer)) の構築が必要です。起動時に自動構築されますが、ここから先に構築することもできます。" }
+                if ($btnBiosGuide) { $btnBiosGuide.Visibility = "Collapsed" }
+                if ($btnUpdateWsl) { $btnUpdateWsl.Content = "📥 コンテナを今すぐ構築" }
+            }
+        } else {
+            $script:WslcBannerAction = "RebuildImage"
+            $verDiff = if ($imgState.builtVer) { "v$($imgState.builtVer) → v$($imgState.currentVer)" } else { "旧イメージ → v$($imgState.currentVer)" }
+            if ($wslcAlertBanner) {
+                $wslcAlertBanner.Visibility = "Visible"
+                if ($wslcAlertTitle) { $wslcAlertTitle.Text = "⚠ コンテナイメージが旧バージョンです（更新が必要）" }
+                if ($wslcAlertDesc) { $wslcAlertDesc.Text = "最新のソースコード ($verDiff) を反映するため、コンテナイメージの再構築が必要です。「コンテナ起動」で自動更新されますが、ここから先に更新することもできます。" }
+                if ($btnBiosGuide) { $btnBiosGuide.Visibility = "Collapsed" }
+                if ($btnUpdateWsl) { $btnUpdateWsl.Content = "🔄 コンテナを最新版に更新" }
+            }
+        }
         return $true
     }
 
+    $script:WslcBannerAction = "InstallWslc"
     if ($wslcAlertBanner) {
         $wslcAlertBanner.Visibility = "Visible"
         if (-not $script:VirtDiag.IsReady -and $script:VirtDiag.Reason -eq "BiosDisabled") {
@@ -1918,8 +1948,16 @@ function Update-EngineBannerState {
         # WSL Containers モード
         $isReady = Update-WslcBannerState
         if ($isReady) {
-            $runtimeBadge.Text = "WSL3 Native"
-            $runtimeBadge.Foreground = $brushGreen
+            if ($script:WslcBannerAction -eq "RebuildImage") {
+                $runtimeBadge.Text = "WSL3 (要更新)"
+                $runtimeBadge.Foreground = $brushOrange
+            } elseif ($script:WslcBannerAction -eq "BuildImage") {
+                $runtimeBadge.Text = "WSL3 (未構築)"
+                $runtimeBadge.Foreground = $brushOrange
+            } else {
+                $runtimeBadge.Text = "WSL3 Native"
+                $runtimeBadge.Foreground = $brushGreen
+            }
         }
         if ($btnSetupEnv) { $btnSetupEnv.Visibility = "Collapsed" }
         return $isReady
@@ -2185,6 +2223,166 @@ function Test-HayamimiImageExists {
         return ($raw -match "hayamimi")
     } catch {
         return $false
+    }
+}
+
+# コンテナのビルド元ソースコード・設定からフィンガープリント (version + 16桁SHA256) を算出
+function Get-ContainerSourceFingerprint {
+    param([string]$RootDir = $ProjectRoot)
+
+    $ver = $null
+    $verFile = Join-Path $RootDir "version.txt"
+    if (Test-Path -LiteralPath $verFile -PathType Leaf) {
+        try { $ver = (Get-Content -LiteralPath $verFile -Raw -Encoding UTF8).Trim() } catch {}
+    }
+    if (-not $ver) {
+        $ver = $script:AppVersion
+    }
+
+    $candidates = [System.Collections.Generic.List[string]]::new()
+    foreach ($rel in @("Dockerfile", "requirements.txt", "entrypoint.sh", "version.txt", "scripts\model_pins.json")) {
+        $fp = Join-Path $RootDir $rel
+        if (Test-Path -LiteralPath $fp -PathType Leaf) {
+            $candidates.Add($fp)
+        }
+    }
+
+    $scriptsRoot = Join-Path $RootDir "scripts"
+    if (Test-Path -LiteralPath $scriptsRoot -PathType Container) {
+        $allowedExt = @(".py", ".html", ".js", ".css")
+        $scriptFiles = Get-ChildItem -LiteralPath $scriptsRoot -Recurse -File -ErrorAction SilentlyContinue | Where-Object {
+            ($_.Extension.ToLowerInvariant() -in $allowedExt) -and ($_.FullName -notmatch '[\\/]__pycache__([\\/]|$)')
+        }
+        foreach ($sf in $scriptFiles) {
+            $candidates.Add($sf.FullName)
+        }
+    }
+
+    $rootNormalized = $RootDir.TrimEnd('\', '/') + '\'
+    $sortedItems = $candidates | Sort-Object -Unique | ForEach-Object {
+        $full = $_
+        $relPath = if ($full.StartsWith($rootNormalized, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $full.Substring($rootNormalized.Length)
+        } else {
+            [System.IO.Path]::GetFileName($full)
+        }
+        [PSCustomObject]@{
+            Rel  = $relPath.Replace('\', '/')
+            Full = $full
+        }
+    } | Sort-Object -Property Rel
+
+    $hash16 = ""
+    $inc = [System.Security.Cryptography.IncrementalHash]::CreateHash([System.Security.Cryptography.HashAlgorithmName]::SHA256)
+    try {
+        foreach ($item in $sortedItems) {
+            $headerBytes = [System.Text.Encoding]::UTF8.GetBytes($item.Rel + "`n")
+            $inc.AppendData($headerBytes)
+            $contentBytes = [System.IO.File]::ReadAllBytes($item.Full)
+            $inc.AppendData($contentBytes)
+        }
+        $digest = $inc.GetHashAndReset()
+        $hash16 = ([System.BitConverter]::ToString($digest) -replace '-', '').Substring(0, 16)
+    } finally {
+        $inc.Dispose()
+    }
+
+    return [PSCustomObject]@{
+        version = $ver
+        hash    = $hash16
+    }
+}
+
+# ビルド済みコンテナイメージの世代スタンプを読み取る
+function Get-ContainerImageStamp {
+    param([string]$StampPath = $script:ContainerStampFile)
+    if (-not $StampPath -or -not (Test-Path -LiteralPath $StampPath -PathType Leaf)) {
+        return $null
+    }
+    try {
+        $raw = [System.IO.File]::ReadAllText($StampPath, [System.Text.Encoding]::UTF8)
+        if ($raw -and $raw.Trim()) {
+            return ($raw | ConvertFrom-Json)
+        }
+    } catch {}
+    return $null
+}
+
+# ビルド成功時の世代スタンプを config\container_image_stamp.json へアトミック保存
+function Write-ContainerImageStamp {
+    param(
+        $Fingerprint = $null,
+        [string]$StampPath = $script:ContainerStampFile
+    )
+    try {
+        if (-not $Fingerprint) {
+            $Fingerprint = Get-ContainerSourceFingerprint
+        }
+        $dir = Split-Path -Parent $StampPath
+        if ($dir -and -not (Test-Path -LiteralPath $dir)) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        }
+        $obj = [ordered]@{
+            version  = $Fingerprint.version
+            hash     = $Fingerprint.hash
+            built_at = (Get-Date).ToString("o")
+            image    = $ImageName
+        }
+        $json = $obj | ConvertTo-Json -Depth 3
+        $tmpFile = [System.IO.Path]::Combine($dir, ".tmp_container_stamp_" + [System.Guid]::NewGuid().ToString("N") + ".json")
+        [System.IO.File]::WriteAllText($tmpFile, $json, [System.Text.UTF8Encoding]::new($false))
+        Move-Item -LiteralPath $tmpFile -Destination $StampPath -Force
+    } catch {
+        Write-AppLog "[コンテナ世代] スタンプ保存に失敗: $($_.Exception.Message)" "WARN"
+    }
+}
+
+# コンテナイメージが現在のローカルコード・版数と一致しているか判定
+function Test-ContainerImageUpToDate {
+    $fp = Get-ContainerSourceFingerprint
+    if (-not (Test-HayamimiImageExists)) {
+        return [PSCustomObject]@{
+            upToDate    = $false
+            reason      = "no_image"
+            currentVer  = $fp.version
+            builtVer    = $null
+            fingerprint = $fp
+        }
+    }
+    $stamp = Get-ContainerImageStamp
+    if (-not $stamp -or -not $stamp.hash) {
+        return [PSCustomObject]@{
+            upToDate    = $false
+            reason      = "no_stamp"
+            currentVer  = $fp.version
+            builtVer    = if ($stamp -and $stamp.version) { [string]$stamp.version } else { $null }
+            fingerprint = $fp
+        }
+    }
+    if ([string]$stamp.version -ne [string]$fp.version) {
+        return [PSCustomObject]@{
+            upToDate    = $false
+            reason      = "version_mismatch"
+            currentVer  = $fp.version
+            builtVer    = [string]$stamp.version
+            fingerprint = $fp
+        }
+    }
+    if ([string]$stamp.hash -ne [string]$fp.hash) {
+        return [PSCustomObject]@{
+            upToDate    = $false
+            reason      = "source_changed"
+            currentVer  = $fp.version
+            builtVer    = [string]$stamp.version
+            fingerprint = $fp
+        }
+    }
+    return [PSCustomObject]@{
+        upToDate    = $true
+        reason      = "current"
+        currentVer  = $fp.version
+        builtVer    = [string]$stamp.version
+        fingerprint = $fp
     }
 }
 
@@ -3549,6 +3747,17 @@ function Invoke-RestartApp {
         if ($script:CurrentEngineMode -eq "Venv") {
             Start-PythonVenvApp
         } else {
+            $imgState = Test-ContainerImageUpToDate
+            if (-not $imgState.upToDate) {
+                $isRebuild = ($imgState.reason -ne "no_image")
+                if ($isRebuild) {
+                    Write-AppLog "【自動更新】コンテナイメージが旧バージョン (理由: $($imgState.reason) / 現: v$($imgState.currentVer)) のため、最新コードで再構築してから再起動します..." "INFO"
+                } else {
+                    Write-AppLog "【初回検知】hayamimi コンテナイメージが未構築です。自動ビルド後に起動します..." "INFO"
+                }
+                Invoke-BuildContainerImage -Force $isRebuild -AutoStart $true | Out-Null
+                return
+            }
             Start-HayamimiContainer
         }
     } catch {
@@ -3883,7 +4092,9 @@ function Invoke-BuildContainerImage {
 
     Set-UIState "イメージ構築中..." $brushOrange $false $false
     if ($btnRebuild) { $btnRebuild.IsEnabled = $false }
+    if ($btnUpdateWsl) { $btnUpdateWsl.IsEnabled = $false }
 
+    $script:PendingBuildFingerprint = Get-ContainerSourceFingerprint
     $actionName = if ($Force) { "リビルド (再構築)" } else { "初回ビルド" }
     Write-AppLog "=========================================="
     Write-AppLog "コンテナイメージの $actionName を開始します..." "INFO"
@@ -3902,7 +4113,7 @@ function Invoke-BuildContainerImage {
 
         $pinfoBuild = [System.Diagnostics.ProcessStartInfo]::new()
         $pinfoBuild.FileName = "cmd.exe"
-        $pinfoBuild.Arguments = "/s /c `"`"$script:WslcCmd`" build -t $ImageName . > `"$script:BuildLogFile`" 2>&1`""
+        $pinfoBuild.Arguments = "/d /s /c `"`"$script:WslcCmd`" build -t $ImageName . > `"$script:BuildLogFile`" 2>&1`""
         $pinfoBuild.WorkingDirectory = $ProjectRoot
         $pinfoBuild.UseShellExecute = $false
         $pinfoBuild.CreateNoWindow = $true
@@ -3911,7 +4122,9 @@ function Invoke-BuildContainerImage {
         $buildTimer.Start()
         return $true
     } catch {
+        $script:PendingBuildFingerprint = $null
         if ($btnRebuild) { $btnRebuild.IsEnabled = $true }
+        if ($btnUpdateWsl) { $btnUpdateWsl.IsEnabled = $true }
         Write-AppLog "ビルドプロセスの起動に失敗しました: $_" "ERROR"
         Set-UIState "エラー" $brushRed $true $false
         return $false
@@ -4284,7 +4497,11 @@ function Invoke-UpdateAppCode {
                 Write-AppLog "✔ 依存パッケージの同期が完了しました。" "INFO"
             }
 
-            $askRestart = Show-AppConfirm -Message "最新のソースコードを取得しました！`r`n`r`nランチャーGUIを最新版で再起動しますか？" -Title "本体更新の完了 - hayamimi"
+            $restartMsg = "最新のソースコードを取得しました！`r`n`r`nランチャーGUIを最新版で再起動しますか？"
+            if ($script:CurrentEngineMode -eq "Wslc") {
+                $restartMsg += "`r`n`r`n※ 再起動後、WSL Container の起動時にコンテナイメージも自動で最新版へ更新されます。"
+            }
+            $askRestart = Show-AppConfirm -Message $restartMsg -Title "本体更新の完了 - hayamimi"
             if ($askRestart -eq [System.Windows.MessageBoxResult]::Yes) {
                 Write-AppLog "ランチャーを再起動して最新コードを適用します..." "INFO"
                 try {
@@ -4366,16 +4583,21 @@ $buildTimer.Add_Tick({
 
             $exitCode = $script:ProcBuild.ExitCode
             if ($btnRebuild) { $btnRebuild.IsEnabled = $true }
+            if ($btnUpdateWsl) { $btnUpdateWsl.IsEnabled = $true }
 
             if ($exitCode -eq 0) {
+                Write-ContainerImageStamp -Fingerprint $script:PendingBuildFingerprint
+                $script:PendingBuildFingerprint = $null
                 Write-AppLog "✔ コンテナイメージ ($ImageName) の構築が正常に完了しました！" "INFO"
                 Write-AppLog "=========================================="
                 Set-UIState "停止中" $brushGray $true $false
+                Update-EngineBannerState | Out-Null
                 if ($script:BuildAutoStart) {
                     Write-AppLog "コンテナの起動処理へ自動移行します..."
                     Start-HayamimiContainer
                 }
             } else {
+                $script:PendingBuildFingerprint = $null
                 Write-AppLog "コンテナイメージのビルドに失敗しました (ExitCode: $exitCode)" "ERROR"
                 Set-UIState "ビルド失敗" $brushRed $true $false
 
@@ -4688,10 +4910,16 @@ $btnStart.Add_Click({
                 }
             }
 
-            # 3. コンテナイメージの存在確認 (未ビルド環境の場合は全自動ビルドして起動)
-            if (-not (Test-HayamimiImageExists)) {
-                Write-AppLog "【初回検知】hayamimi コンテナイメージが未構築です。自動ビルドを開始します..." "INFO"
-                Invoke-BuildContainerImage -Force $false -AutoStart $true | Out-Null
+            # 3. コンテナイメージの存在・世代確認 (未構築または旧バージョンの場合は自動ビルド/更新して起動)
+            $imgState = Test-ContainerImageUpToDate
+            if (-not $imgState.upToDate) {
+                if ($imgState.reason -eq "no_image") {
+                    Write-AppLog "【初回検知】hayamimi コンテナイメージが未構築です。自動ビルドを開始します..." "INFO"
+                    Invoke-BuildContainerImage -Force $false -AutoStart $true | Out-Null
+                } else {
+                    Write-AppLog "【自動更新】コンテナイメージが旧バージョン (理由: $($imgState.reason) / 現: v$($imgState.currentVer)) のため、最新コードで再構築してから起動します..." "INFO"
+                    Invoke-BuildContainerImage -Force $true -AutoStart $true | Out-Null
+                }
                 return
             }
 
@@ -5170,8 +5398,14 @@ if ($btnUpdateWsl) {
             if ($script:CurrentEngineMode -eq "Venv") {
                 Invoke-SetupPythonVenv | Out-Null
             } else {
-                Invoke-InstallWslContainers | Out-Null
-                Update-EngineBannerState | Out-Null
+                if ($script:WslcBannerAction -eq "BuildImage") {
+                    Invoke-BuildContainerImage -Force $false -AutoStart $false | Out-Null
+                } elseif ($script:WslcBannerAction -eq "RebuildImage") {
+                    Invoke-BuildContainerImage -Force $true -AutoStart $false | Out-Null
+                } else {
+                    Invoke-InstallWslContainers | Out-Null
+                    Update-EngineBannerState | Out-Null
+                }
             }
         } catch {
             Write-AppLog "セットアップ処理エラー: $_" "ERROR"
