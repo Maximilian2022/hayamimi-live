@@ -23,11 +23,11 @@
       "legacy_ok": true,
       "test": "translate_en"
     },
-    "m2m100": {
-      "repo": "ishiki-emo/mojicast-m2m100-ct2",
-      "revision": "0ea75b31e8fe07a27ba6c2b9b1b1a279e7f44b93",
-      "dest": "mojicast-m2m100-ct2",
-      "legacy_ok": true,
+    "small100": {
+      "repo": "solavr/small100-ctranslate2-int8",
+      "revision": "3c5af8e17d5c4f35bda849b7ffceaa1dfc62eb84",
+      "dest": "small100-ct2-int8",
+      "legacy_ok": false,
       "test": "translate_m2m"
     },
     "kotoba-whisper-v2.2-onnx": {

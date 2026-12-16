@@ -459,4 +459,44 @@ def test_cloud_p2_partial_window_and_slow_interval(monkeypatch):
     assert events[-1] == ("len=96000", True)
 
 
+def test_small100_token_format_and_zh_cache(monkeypatch, tmp_path):
+    """SMaLL-100 uses target token prefix on source side, no target_prefix, sentencepiece.bpe.model, and shares zh cache."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    import scripts.translate_m2m as tm
+
+    tm.clear_zh_base_cache()
+    small_dir = tmp_path / "small100-ct2-int8"
+    small_dir.mkdir()
+    (small_dir / "conversion.json").write_text('{"baseModel": "alirezamsh/small100"}', encoding="utf-8")
+    (small_dir / "sentencepiece.bpe.model").write_bytes(b"dummy")
+
+    monkeypatch.setattr(tm, "_load_vocab", lambda model_dir=None: {"__ja__", "__zh__", "</s>"})
+
+    fake_sp = MagicMock()
+    fake_sp.encode.return_value = ["テスト"]
+    fake_sp.decode.return_value = "简体中文"
+
+    fake_tr = MagicMock()
+    fake_tr.translate_batch.return_value = [SimpleNamespace(hypotheses=[["简体中文", "</s>"]])]
+
+    monkeypatch.setitem(tm._sp_cache, os.path.join(str(small_dir), "sentencepiece.bpe.model"), fake_sp)
+    monkeypatch.setitem(tm._translator_cache, (str(small_dir), "cpu", "int8", 0), fake_tr)
+
+    tr_tw = tm.TranslatorM2M("zh-tw", model_dir=str(small_dir))
+    tr_hk = tm.TranslatorM2M("zh-hk", model_dir=str(small_dir))
+    assert tr_tw._is_small100 is True
+    tr_tw._opencc = SimpleNamespace(convert=lambda s: f"TW:{s}")
+    tr_hk._opencc = SimpleNamespace(convert=lambda s: f"HK:{s}")
+
+    assert tr_tw.translate("テストです", source_lang="ja") == "TW:简体中文"
+    assert tr_hk.translate("テストです", source_lang="ja") == "HK:简体中文"
+    assert fake_tr.translate_batch.call_count == 1
+
+    args, kwargs = fake_tr.translate_batch.call_args
+    assert args[0] == [["__zh__", "テスト", "</s>"]]
+    assert "target_prefix" not in kwargs
+
+
+
 

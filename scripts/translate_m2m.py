@@ -1,38 +1,33 @@
-"""Japanese -> multilingual (any M2M-100 target) subtitle translation module.
+"""Japanese -> multilingual (any M2M-100 / SMaLL-100 target) subtitle translation module.
 
-Uses M2M-100 418M (facebook/m2m100_418M), converted to CTranslate2 int8 by
-the Mojicast project (ishiki-emo/mojicast-m2m100-ct2, MIT license).
+Uses SMaLL-100 INT8 (alirezamsh/small100, distilled from M2M-100 12B,
+converted to CTranslate2 int8 by solavr/small100-ctranslate2-int8, MIT license),
+and remains compatible with legacy M2M-100 418M/1.2B CTranslate2 conversions.
 See docs/design/translate_m2m.md for model source, license, and measured latency.
 
 Target acceptance and validation tiers:
 - Any target language present in the model's own vocabulary (i.e. one with an
   `__<lang>__` token in `shared_vocabulary.json`) is accepted --
   `is_supported_target()` checks this directly against the model files rather
-  than a hardcoded allowlist, so this module works for any of M2M-100's ~100
+  than a hardcoded allowlist, so this module works for any of the ~100
   languages without code changes.
 - Only a subset of those targets have been *measured* for translation
   quality against a reference (see `scripts/eval_translate.py` and
   docs/design/translate_m2m.md's "Validation tiers" section). `VALIDATED_TARGETS`
   tracks that subset. Constructing a `TranslatorM2M` for a target outside
-  `VALIDATED_TARGETS` prints a one-line note to stderr -- it still works
-  (M2M-100 is trained on all these languages), just with unmeasured quality.
+  `VALIDATED_TARGETS` prints a one-line note to stderr -- it still works,
+  just with unmeasured quality.
 
 Design notes (mirroring scripts/translate_ja_en.py):
-- M2M-100 is a multilingual model: the source SentencePiece tokens must be
-  prefixed with the source language token (__ja__) and suffixed with the
-  end-of-sentence token (</s>), and translate_batch is called with
-  target_prefix=[["__<lang>__"]] to select the output language. The decoded
-  hypothesis starts with that same target-language token, which is stripped
-  before detokenizing (this is the standard CTranslate2 M2M-100 usage
-  pattern -- see https://opennmt.net/CTranslate2/guides/transformers.html#m2m-100).
-- no_repeat_ngram_size=3 is used, matching Mojicast's reported setting. On
-  this conversion it does NOT fully eliminate repetition (unlike the ja-en
-  FuguMT module, which needed n=1) but it reliably prevents the catastrophic
-  multi-second degenerate loops (e.g. 50+ repeated tokens) seen without it.
-  See docs/design/translate_m2m.md for the measurements behind this choice.
+- SMaLL-100 places the target language token (`__<lang>__`) at the start of the
+  encoder input sequence (`[__<lang>__] + pieces + [</s>]`) and decodes without
+  `target_prefix` (decoder starts from `</s>`). Legacy M2M-100 directories keep
+  the standard `[__src__] + pieces + [</s>]` + `target_prefix=[["__<lang>__"]]`
+  pattern.
+- no_repeat_ngram_size=3 is used, matching Mojicast's reported setting, to
+  prevent catastrophic multi-second degenerate loops.
 - beam_size differs per target: zh uses greedy (beam_size=1), ko uses
-  beam_size=4 -- matching Mojicast's reported configuration, which held up
-  in measurement here (see docs/design/translate_m2m.md).
+  beam_size=4 -- matching the measured configuration.
 - Any exception, or empty/garbage output, falls back to returning the
   original Japanese text unchanged -- a subtitle line must never go blank.
 """
@@ -57,7 +52,7 @@ except Exception:
     except Exception:
         pass
 
-_MODEL_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models", "mojicast-m2m100-ct2")
+_MODEL_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models", "small100-ct2-int8")
 
 SOURCE_LANG_TOKEN = "__ja__"
 EOS_TOKEN = "</s>"
@@ -169,8 +164,32 @@ MAX_DECODING_LENGTH_PER_SOURCE_TOKEN = 6
 MAX_DECODING_LENGTH_BASE = 20
 
 
+def _resolve_sp_path(model_dir: str) -> str:
+    """Prefer sentencepiece.bpe.model (SMaLL-100) when cached or present; else sentencepiece.model."""
+    bpe_path = os.path.join(model_dir, "sentencepiece.bpe.model")
+    if bpe_path in _sp_cache or os.path.isfile(bpe_path):
+        return bpe_path
+    return os.path.join(model_dir, "sentencepiece.model")
+
+
+def _is_small100_model(model_dir: str) -> bool:
+    """Return True when model_dir holds a SMaLL-100 conversion (target token on source side, no target_prefix)."""
+    conv_path = os.path.join(model_dir, "conversion.json")
+    if os.path.isfile(conv_path):
+        try:
+            with open(conv_path, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+            if "small100" in str(meta.get("baseModel", "")).lower():
+                return True
+        except (OSError, json.JSONDecodeError):
+            pass
+    if os.path.isfile(os.path.join(model_dir, "sentencepiece.bpe.model")):
+        return True
+    return "small100" in os.path.basename(os.path.normpath(model_dir)).lower()
+
+
 class TranslatorM2M:
-    """Loads the M2M-100 CTranslate2 model once and translates ja->target_lang lines."""
+    """Loads the SMaLL-100 / M2M-100 CTranslate2 model once and translates lines."""
 
     def __init__(
         self,
@@ -220,6 +239,7 @@ class TranslatorM2M:
         self.compute_type = compute_type
         self.intra_threads = intra_threads
         self._target_token = f"__{base_lang}__"
+        self._is_small100 = _is_small100_model(model_dir)
         self._vocab = _load_vocab(model_dir)
         self._beam_size = BEAM_SIZE_BY_TARGET.get(target_lang, DEFAULT_BEAM_SIZE)
 
@@ -231,7 +251,7 @@ class TranslatorM2M:
 
         self._warned_fallback = False
         with _cache_lock:
-            sp_path = os.path.join(model_dir, "sentencepiece.model")
+            sp_path = _resolve_sp_path(model_dir)
             if sp_path not in _sp_cache:
                 # Windows non-ASCII path protection
                 with open(sp_path, "rb") as f:
@@ -279,23 +299,30 @@ class TranslatorM2M:
                 if not pieces:
                     return text
 
-                src_token = SOURCE_LANG_TOKEN
-                if source_lang:
-                    norm_src = source_lang.lower().strip()
-                    if norm_src in CHINESE_VARIANTS:
-                        norm_src = "zh"
-                    elif norm_src in LANG_ALIASES:
-                        norm_src = LANG_ALIASES[norm_src]
-                    candidate = f"__{norm_src}__"
-                    if candidate in self._vocab:
-                        src_token = candidate
-                    elif "__en__" in self._vocab:
-                        src_token = "__en__"
-                source_tokens = [src_token] + pieces + [EOS_TOKEN]
+                if self._is_small100:
+                    # SMaLL-100 prepends the target-language token to the source sequence
+                    # and decodes directly from </s> without target_prefix.
+                    source_tokens = [self._target_token] + pieces + [EOS_TOKEN]
+                    cache_src_key = self._target_token
+                else:
+                    src_token = SOURCE_LANG_TOKEN
+                    if source_lang:
+                        norm_src = source_lang.lower().strip()
+                        if norm_src in CHINESE_VARIANTS:
+                            norm_src = "zh"
+                        elif norm_src in LANG_ALIASES:
+                            norm_src = LANG_ALIASES[norm_src]
+                        candidate = f"__{norm_src}__"
+                        if candidate in self._vocab:
+                            src_token = candidate
+                        elif "__en__" in self._vocab:
+                            src_token = "__en__"
+                    source_tokens = [src_token] + pieces + [EOS_TOKEN]
+                    cache_src_key = src_token
 
                 zh_cache_key = None
                 if self._base_lang == "zh":
-                    zh_cache_key = (self.model_dir, self._beam_size, src_token, stripped)
+                    zh_cache_key = (self.model_dir, self._beam_size, cache_src_key, stripped)
                     with _zh_base_cache_lock:
                         cached_zh = _zh_base_cache.get(zh_cache_key)
                         if cached_zh is not None:
@@ -320,17 +347,23 @@ class TranslatorM2M:
                     ),
                 )
 
-                results = self._translator.translate_batch(
-                    [source_tokens],
-                    target_prefix=[[self._target_token]],
-                    beam_size=self._beam_size,
-                    no_repeat_ngram_size=NO_REPEAT_NGRAM_SIZE,
-                    max_decoding_length=max_decoding_length,
-                )
+                if self._is_small100:
+                    results = self._translator.translate_batch(
+                        [source_tokens],
+                        beam_size=self._beam_size,
+                        no_repeat_ngram_size=NO_REPEAT_NGRAM_SIZE,
+                        max_decoding_length=max_decoding_length,
+                    )
+                else:
+                    results = self._translator.translate_batch(
+                        [source_tokens],
+                        target_prefix=[[self._target_token]],
+                        beam_size=self._beam_size,
+                        no_repeat_ngram_size=NO_REPEAT_NGRAM_SIZE,
+                        max_decoding_length=max_decoding_length,
+                    )
                 out_tokens = results[0].hypotheses[0]
-                # The hypothesis starts with the target-language token we passed
-                # as target_prefix -- strip it before detokenizing.
-                if out_tokens and out_tokens[0] == self._target_token:
+                if out_tokens and out_tokens[0] in (self._target_token, "<s>"):
                     out_tokens = out_tokens[1:]
                 if out_tokens and out_tokens[-1] == EOS_TOKEN:
                     out_tokens = out_tokens[:-1]
@@ -389,7 +422,7 @@ def _smoke_test() -> None:
 
     translators = {}
     for lang in targets:
-        print(f"Loading M2M-100 model for target={lang} from: {_MODEL_DIR}")
+        print(f"Loading multilingual translation model for target={lang} from: {_MODEL_DIR}")
         t0 = time.perf_counter()
         translators[lang] = TranslatorM2M(target_lang=lang)
         load_time = time.perf_counter() - t0

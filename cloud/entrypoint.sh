@@ -24,8 +24,8 @@ if [ ! -d "$HAAS_DIR" ] || [ ! -f "$HAAS_DIR/encoder.onnx" ] || [ ! -f "$HAAS_DI
     NEED_DOWNLOAD=1
 fi
 
-# 3. ローカル翻訳モデル (FuguMT & M2M-100)
-if [ ! -d "$MODELS_DIR/mojicast-fugumt-ja-en-ct2" ] || [ ! -d "$MODELS_DIR/mojicast-m2m100-ct2" ]; then
+# 3. ローカル翻訳モデル (FuguMT & SMaLL-100 INT8)
+if [ ! -d "$MODELS_DIR/mojicast-fugumt-ja-en-ct2" ] || [ ! -d "$MODELS_DIR/small100-ct2-int8" ] || [ ! -f "$MODELS_DIR/small100-ct2-int8/model.bin" ]; then
     NEED_DOWNLOAD=1
 fi
 

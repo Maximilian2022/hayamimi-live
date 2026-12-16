@@ -27,7 +27,7 @@ weights** -- one of them is share-alike, not permissive.
 |---|---|---|---|
 | `mojicast-punct-onnx` (Japanese punctuation restoration) | Base models: Tohoku NLP + bobfromjapan; ONNX export: Mojicast (ishiki-emo) | Apache-2.0 | [tohoku-nlp/bert-base-japanese-char-v3](https://huggingface.co/tohoku-nlp/bert-base-japanese-char-v3), [bobfromjapan/bert_japanese_punctuation](https://huggingface.co/bobfromjapan/bert_japanese_punctuation), export: [ishiki-emo/mojicast-punct-onnx](https://huggingface.co/ishiki-emo/mojicast-punct-onnx) |
 | `punct-ja-4class-permissive` (Japanese 4-class punctuation restoration, opt-in `PunctuatorJa4Class` / `--punct-model 4class`; trained by `scripts/train_punct_ja.py`, downloaded via `download_models.py --punct-4class`) | Base model: SB Intuitions; fine-tune: hayamimi | MIT | [sbintuitions/modernbert-ja-30m](https://huggingface.co/sbintuitions/modernbert-ja-30m), fine-tuned on [HuggingFaceFW/fineweb-2](https://huggingface.co/datasets/HuggingFaceFW/fineweb-2) `jpn_Jpan` (ODC-By 1.0 -- credit FineWeb-2 when redistributing the weights) -- see `docs/eval/punct_retrain.md` |
-| `mojicast-m2m100-ct2` (M2M-100 418M, ja->zh/ko translation) | Meta AI (base model); CTranslate2 conversion: Mojicast (ishiki-emo) | MIT | [facebook/m2m100_418M](https://huggingface.co/facebook/m2m100_418M), conversion: [ishiki-emo/mojicast-m2m100-ct2](https://huggingface.co/ishiki-emo/mojicast-m2m100-ct2) |
+| `small100-ct2-int8` (SMaLL-100 INT8, distilled from Meta M2M-100 12B, ja->zh/ko/es/... translation) | Idiap Research Institute / Alireza Mohammadshahi (base model); CTranslate2 INT8 conversion: solavr | MIT | [alirezamsh/small100](https://huggingface.co/alirezamsh/small100), conversion: [solavr/small100-ctranslate2-int8](https://huggingface.co/solavr/small100-ctranslate2-int8) (`LICENSE` / `NOTICE` kept in model dir) |
 | `opus-mt-ja-en-src` / `opus-mt-ja-es-src` (translation replacement candidates, `--translate-candidates`, eval only -- not adopted) | Helsinki-NLP | Apache-2.0 | [Helsinki-NLP/opus-mt-ja-en](https://huggingface.co/Helsinki-NLP/opus-mt-ja-en), [Helsinki-NLP/opus-mt-ja-es](https://huggingface.co/Helsinki-NLP/opus-mt-ja-es) -- see `docs/eval/translate_candidates.md` |
 | `m2m100-1.2B-src` (translation replacement candidate, `--translate-candidates`, eval only -- not adopted) | Meta AI | MIT | [facebook/m2m100_1.2B](https://huggingface.co/facebook/m2m100_1.2B) -- see `docs/eval/translate_candidates.md` |
 | `lmt60-0.6b-src` (translation replacement candidate, `--translate-candidates`, eval only -- not adopted) | NiuTrans | Apache-2.0 (Qwen3-based) | [NiuTrans/LMT-60-0.6B](https://huggingface.co/NiuTrans/LMT-60-0.6B) -- see `docs/eval/translate_candidates.md` |
@@ -41,7 +41,7 @@ weights** -- one of them is share-alike, not permissive.
 > hayamimi's own code and the other models are unaffected -- this only
 > applies if you re-host/re-bundle this specific model file. Live subtitle
 > *output* text is not itself claimed to be encumbered by this notice; if
-> your use case is sensitive to this, use `--translate zh,ko` (M2M-100, MIT)
+> your use case is sensitive to this, use `--translate zh,ko` (SMaLL-100, MIT)
 > or skip `en` translation.
 
 ## Eval-only baseline models (not used by the runtime pipeline)

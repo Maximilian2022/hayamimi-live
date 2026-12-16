@@ -2,7 +2,7 @@
 cloud/translator.py
 Standalone 完全準拠ローカル CTranslate2 翻訳エンジン
 - 英語 (ja->en): FuguMT (mojicast-fugumt-ja-en-ct2) int8 (高速・高品質)
-- 多言語 (ja->zh/ko/es/...): M2M-100 418M (mojicast-m2m100-ct2) int8
+- 多言語 (ja->zh/ko/es/...): SMaLL-100 INT8 (small100-ct2-int8) int8
 Google 翻訳や外部 Web API を一切使わず、サーバーローカル推論で完結します。
 """
 
@@ -23,10 +23,10 @@ from cloud.config import MODELS_DIR
 logger = logging.getLogger("hayamimi.cloud.translator")
 
 FUGUMT_DIR = os.path.join(MODELS_DIR, "mojicast-fugumt-ja-en-ct2")
-M2M_DIR = os.path.join(MODELS_DIR, "mojicast-m2m100-ct2")
+M2M_DIR = os.path.join(MODELS_DIR, "small100-ct2-int8")
 
 SUPPORTED_LANGUAGES: Dict[str, str] = {
-    "en": "英語 (English - FuguMT/M2M-100)",
+    "en": "英語 (English - FuguMT/SMaLL-100)",
     "zh": "中国語 簡体字 (Chinese)",
     "zh-tw": "中国語 繁体字 (Traditional Chinese)",
     "ko": "韓国語 (Korean)",
@@ -133,7 +133,7 @@ def translate_by_sentence(translator, text: str, source_lang: Optional[str] = No
 
 class LocalTranslatorPool:
     """共有ローカル翻訳モデルプール (スレッドセーフ・遅延共有ロード)
-    全ユーザーで 1 つの FuguMT / M2M-100 インスタンスを共有し、メモリ消費を最適化します。
+    全ユーザーで 1 つの FuguMT / SMaLL-100 インスタンスを共有し、メモリ消費を最適化します。
     """
 
     def __init__(self, models_dir: str = MODELS_DIR):
@@ -151,7 +151,7 @@ class LocalTranslatorPool:
         return lang
 
     def get_m2m_translator(self, target_lang: str):
-        """任意の target_lang 向けの M2M-100 インスタンスを取得 (双方向翻訳用)"""
+        """任意の target_lang 向けの SMaLL-100 インスタンスを取得 (双方向翻訳用)"""
         lang = self._normalize_lang(target_lang)
         if lang in self._m2m_translators:
             return self._m2m_translators[lang]
@@ -162,20 +162,20 @@ class LocalTranslatorPool:
 
             if os.path.isdir(M2M_DIR):
                 try:
-                    logger.info("Loading local M2M-100 ->%s translator from %s...", lang, M2M_DIR)
+                    logger.info("Loading local SMaLL-100 ->%s translator from %s...", lang, M2M_DIR)
                     from translate_m2m import TranslatorM2M
                     tr = TranslatorM2M(target_lang=lang, model_dir=M2M_DIR, device="cpu", compute_type="int8")
                     self._m2m_translators[lang] = tr
-                    logger.info("✔ Local M2M-100 ->%s loaded successfully.", lang)
+                    logger.info("✔ Local SMaLL-100 ->%s loaded successfully.", lang)
                     return tr
                 except Exception as e:
-                    logger.error("Failed to load M2M-100 for %s: %s", lang, e)
+                    logger.error("Failed to load SMaLL-100 for %s: %s", lang, e)
             else:
-                logger.warning("M2M-100 model directory not found: %s", M2M_DIR)
+                logger.warning("SMaLL-100 model directory not found: %s", M2M_DIR)
         return None
 
     def get_translator(self, target_lang: str):
-        """日本語からの翻訳用トランスレータ (英語は FuguMT 最優先、他言語は M2M-100)"""
+        """日本語からの翻訳用トランスレータ (英語は FuguMT 最優先、他言語は SMaLL-100)"""
         lang = self._normalize_lang(target_lang)
         if lang in self._translators:
             return self._translators[lang]
@@ -199,7 +199,7 @@ class LocalTranslatorPool:
                 else:
                     logger.warning("FuguMT model directory not found: %s", FUGUMT_DIR)
 
-        # 2. 多言語 M2M-100
+        # 2. 多言語 SMaLL-100
         tr_m2m = self.get_m2m_translator(lang)
         if tr_m2m is not None:
             self._translators[lang] = tr_m2m
@@ -219,7 +219,7 @@ class LocalTranslatorPool:
                 return text
             return translate_by_sentence(tr, text, source_lang="ja")
         else:
-            # 他言語からの翻訳は常に M2M-100 を使用
+            # 他言語からの翻訳は常に SMaLL-100 を使用
             tr = self.get_m2m_translator(tgt)
             if tr is None:
                 return text

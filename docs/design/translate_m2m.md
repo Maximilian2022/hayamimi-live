@@ -1,4 +1,18 @@
-# Japanese -> Multilingual Subtitle Translation (M2M-100)
+# Japanese -> Multilingual Subtitle Translation (SMaLL-100 / M2M-100)
+
+> **2026-12 更新 (デフォルトモデルの移行)**:
+> 多言語翻訳の既定モデルを `M2M-100 418M` (`mojicast-m2m100-ct2`, ~473 MB) から
+> **`SMaLL-100 INT8`** ([`solavr/small100-ctranslate2-int8`](https://huggingface.co/solavr/small100-ctranslate2-int8),
+> base: [`alirezamsh/small100`](https://huggingface.co/alirezamsh/small100), **MIT** ライセンス,
+> `models/small100-ct2-int8/`, ~328 MB) へ移行しました。
+> - **アーキテクチャ / 速度**: M2M-100 12B から蒸留された 12-layer encoder / 3-layer decoder 構成により、
+>   CPU 推論が約 1.6〜2.2 倍高速化（FLEURS 50 文 / seed=0 / `intra_threads=0` 実測平均:
+>   `en` `596.8→269.9 ms`, `zh` `524.5→234.5 ms`, `ko` `738.1→361.0 ms`, `es` `623.1→380.4 ms`）。
+> - **精度 (FLEURS `validation` n=50, seed=0 chrF)**: `en: 49.71` (`+0.15`), `zh: 22.12` (`+1.45`), `ko: 24.11` (`-1.01`), `es: 41.83` (`-0.55`)。
+> - **入力トークン形式の差異**: `SMaLL-100` はソース先頭にターゲット言語トークンを置き（`["__<tgt>__"] + pieces + ["</s>"]`）、
+>   デコーダ側は `target_prefix` を渡さず `</s>` から生成します（`scripts/translate_m2m.py` がモデルディレクトリから自動判定し、従来の M2M-100 形式も引き続きサポートします）。
+
+以下は旧 `M2M-100 418M` 導入時の設計・検証記録です（公開 API・言語コード・`VALIDATED_TARGETS`・`no_repeat_ngram_size=3` 等の方針はそのまま踏襲しています）。
 
 `scripts/translate_m2m.py` provides `TranslatorM2M(target_lang)`, a small
 wrapper around a CTranslate2-converted M2M-100 418M multilingual model for

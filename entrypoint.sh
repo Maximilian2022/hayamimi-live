@@ -18,7 +18,7 @@ fi
 
 # 翻訳モデル (WebUIやダッシュボードで後から動的に有効化されるため標準準備)
 DOWNLOAD_ARGS+=("--translators")
-if [ ! -d "$MODELS_DIR/mojicast-fugumt-ja-en-ct2" ] || [ ! -d "$MODELS_DIR/mojicast-m2m100-ct2" ]; then
+if [ ! -d "$MODELS_DIR/mojicast-fugumt-ja-en-ct2" ] || [ ! -d "$MODELS_DIR/small100-ct2-int8" ] || [ ! -f "$MODELS_DIR/small100-ct2-int8/model.bin" ]; then
     NEED_DOWNLOAD=1
 fi
 

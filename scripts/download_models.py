@@ -477,7 +477,7 @@ def download_opt_ins(args) -> None:
             print(f"Failed to download Kotoba-Whisper-v2.2 ONNX: {e}")
 
     if getattr(args, "translators", False):
-        download_pinned("m2m100", "M2M-100 418M CTranslate2 (ja->zh/ko/es/... translation, MIT)")
+        download_pinned("small100", "SMaLL-100 INT8 CTranslate2 (ja->zh/ko/es/... translation, MIT)")
         download_pinned("fugumt-ja-en", "FuguMT CTranslate2 (ja->en translation, CC BY-SA 4.0)")
 
     if args.punct_4class:
@@ -597,8 +597,8 @@ def main():
                           "punctuation stays on the bert model unless you both "
                           "download this and pass --punct-model 4class.")
     ap.add_argument("--translators", action="store_true",
-                     help="also download ja->en (FuguMT) and ja->multilingual (M2M-100) "
-                          "translation models (~600MB total)")
+                     help="also download ja->en (FuguMT) and ja->multilingual (SMaLL-100 INT8) "
+                          "translation models (~450MB total)")
     ap.add_argument("--whisper-dml", action="store_true",
                      help="download Kotoba-Whisper-v2.2 ONNX for DirectML iGPU mode (~500MB)")
     ap.add_argument("--campplus", action="store_true",
@@ -695,7 +695,7 @@ def main():
         "sherpa-onnx-pyannote-segmentation-3-0",
         "pyannote segmentation-3.0 (speaker-turn detection for --speakers refine pass)")
 
-    download_pinned("m2m100", "M2M-100 418M CTranslate2 (ja->zh/ko translation, MIT)")
+    download_pinned("small100", "SMaLL-100 INT8 CTranslate2 (ja->zh/ko/es/... translation, MIT)")
     download_pinned("fugumt-ja-en",
                     "FuguMT CTranslate2 (ja->en translation, CC BY-SA 4.0 -- see THIRD_PARTY_NOTICES.md)")
 

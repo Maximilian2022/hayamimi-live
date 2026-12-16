@@ -1,4 +1,4 @@
-# =============================================================================
+﻿# =============================================================================
 # Hayamimi Live (早耳 Live) ランチャー GUI
 # =============================================================================
 
@@ -107,8 +107,8 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
     exit 1
 }
 
-# バージョン番号の解決 (version.txt 優先、フォールバック 2.6.4)
-$script:AppVersion = "2.6.4"
+# バージョン番号の解決 (version.txt 優先、フォールバック 2.6.5)
+$script:AppVersion = "2.6.5"
 $versionTxtFile = Join-Path $ProjectRoot "version.txt"
 if (Test-Path $versionTxtFile) {
     try {
@@ -709,7 +709,7 @@ function Get-ModelPinStates {
 }
 
 # 起動時の自己修復 (--minimal --translators --punct-4class) で取り直せるモデル
-$script:SelfHealPinKeys = @("mojicast-punct-onnx", "punct-ja-4class", "fugumt-ja-en", "m2m100")
+$script:SelfHealPinKeys = @("mojicast-punct-onnx", "punct-ja-4class", "fugumt-ja-en", "small100")
 
 function Test-ModelsReady {
     $stale = @(Get-ModelPinStates | Where-Object { $_.State -eq "stale" -and $_.Key -in $script:SelfHealPinKeys })
@@ -725,7 +725,7 @@ function Test-ModelsReady {
     $coreLidKey = Join-Path $modelsDir "sherpa-onnx-whisper-tiny\tiny-tokens.txt"
     $vadKey = Join-Path $modelsDir "silero_vad.onnx"
     $fuguKey = Join-Path $modelsDir "mojicast-fugumt-ja-en-ct2\source.spm"
-    $m2mKey = Join-Path $modelsDir "mojicast-m2m100-ct2\model.bin"
+    $m2mKey = Join-Path $modelsDir "small100-ct2-int8\model.bin"
     $punct4Key = Join-Path $modelsDir "punct-ja-4class-permissive\punct_4class.onnx"
     return (Test-Path $coreRzKey) -and ((Get-Item $coreRzKey -Force).Length -gt 0) -and `
            (Test-Path $coreLidKey) -and ((Get-Item $coreLidKey -Force).Length -gt 0) -and `
@@ -964,7 +964,7 @@ function Update-ContainerLogFile {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Hayamimi Live ランチャー (GUI v2.6.4)"
+        Title="Hayamimi Live ランチャー (GUI v2.6.5)"
         Height="780" Width="780"
         MinHeight="680" MinWidth="720"
         WindowStartupLocation="CenterScreen"
@@ -1042,7 +1042,7 @@ function Update-ContainerLogFile {
                         <TextBlock x:Name="GpuBadge" Text="⚡ GPU: 検出中..." FontSize="11" Foreground="#10B981" FontWeight="SemiBold"/>
                     </Border>
                     <Border Background="#1E1B4B" CornerRadius="12" Padding="10,5" Margin="0,0,8,0" BorderBrush="#4338CA" BorderThickness="1">
-                        <TextBlock x:Name="VersionBadge" Text="GUI v2.6.4" FontSize="11" Foreground="#A5B4FC" FontWeight="Bold" FontFamily="{StaticResource MonoFont}"/>
+                        <TextBlock x:Name="VersionBadge" Text="GUI v2.6.5" FontSize="11" Foreground="#A5B4FC" FontWeight="Bold" FontFamily="{StaticResource MonoFont}"/>
                     </Border>
                     <Border Background="#141B2D" CornerRadius="12" Padding="10,5" BorderBrush="#253350" BorderThickness="1">
                         <TextBlock x:Name="RuntimeBadge" Text="Python venv" FontSize="11" Foreground="#38BDF8" FontWeight="SemiBold"/>
