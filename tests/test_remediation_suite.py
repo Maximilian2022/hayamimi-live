@@ -319,6 +319,8 @@ def test_p3_zh_base_cache_reuses_translation_across_variants(monkeypatch):
     from unittest.mock import MagicMock
     import scripts.translate_m2m as tm
 
+    monkeypatch.setitem(sys.modules, "ctranslate2", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "sentencepiece", SimpleNamespace())
     tm.clear_zh_base_cache()
     monkeypatch.setattr(tm, "_load_vocab", lambda model_dir=None: {"__ja__", "__zh__", "</s>"})
 
@@ -465,6 +467,8 @@ def test_small100_token_format_and_zh_cache(monkeypatch, tmp_path):
     from unittest.mock import MagicMock
     import scripts.translate_m2m as tm
 
+    monkeypatch.setitem(sys.modules, "ctranslate2", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "sentencepiece", SimpleNamespace())
     tm.clear_zh_base_cache()
     small_dir = tmp_path / "small100-ct2-int8"
     small_dir.mkdir()
