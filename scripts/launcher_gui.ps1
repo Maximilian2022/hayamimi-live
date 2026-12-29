@@ -107,8 +107,8 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
     exit 1
 }
 
-# バージョン番号の解決 (version.txt 優先、フォールバック 2.6.6)
-$script:AppVersion = "2.6.6"
+# バージョン番号の解決 (version.txt 優先、フォールバック 2.6.7)
+$script:AppVersion = "2.6.7"
 $versionTxtFile = Join-Path $ProjectRoot "version.txt"
 if (Test-Path $versionTxtFile) {
     try {
@@ -199,7 +199,7 @@ try {
 } catch {}
 
 $ContainerName = "hayamimi_app"
-$ImageName = "hayamimi:latest"
+$ImageName = "madpiero/hayamimi:latest"
 $MicUrl = "http://localhost:8833/mic"
 $ObsUrl = "http://localhost:8833/"
 $DashboardUrl = "http://localhost:8833/dashboard"
@@ -967,7 +967,7 @@ function Update-ContainerLogFile {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Hayamimi Live ランチャー (GUI v2.6.6)"
+        Title="Hayamimi Live ランチャー (GUI v2.6.7)"
         Height="780" Width="780"
         MinHeight="680" MinWidth="720"
         WindowStartupLocation="CenterScreen"
@@ -1045,7 +1045,7 @@ function Update-ContainerLogFile {
                         <TextBlock x:Name="GpuBadge" Text="⚡ GPU: 検出中..." FontSize="11" Foreground="#10B981" FontWeight="SemiBold"/>
                     </Border>
                     <Border Background="#1E1B4B" CornerRadius="12" Padding="10,5" Margin="0,0,8,0" BorderBrush="#4338CA" BorderThickness="1">
-                        <TextBlock x:Name="VersionBadge" Text="GUI v2.6.6" FontSize="11" Foreground="#A5B4FC" FontWeight="Bold" FontFamily="{StaticResource MonoFont}"/>
+                        <TextBlock x:Name="VersionBadge" Text="GUI v2.6.7" FontSize="11" Foreground="#A5B4FC" FontWeight="Bold" FontFamily="{StaticResource MonoFont}"/>
                     </Border>
                     <Border Background="#141B2D" CornerRadius="12" Padding="10,5" BorderBrush="#253350" BorderThickness="1">
                         <TextBlock x:Name="RuntimeBadge" Text="Python venv" FontSize="11" Foreground="#38BDF8" FontWeight="SemiBold"/>
@@ -2220,7 +2220,7 @@ function Test-HayamimiImageExists {
         $proc = [System.Diagnostics.Process]::Start($pinfo)
         $raw = $proc.StandardOutput.ReadToEnd()
         $proc.WaitForExit()
-        return ($raw -match "hayamimi")
+        return ($raw -match "madpiero/hayamimi")
     } catch {
         return $false
     }
@@ -3750,12 +3750,13 @@ function Invoke-RestartApp {
             $imgState = Test-ContainerImageUpToDate
             if (-not $imgState.upToDate) {
                 $isRebuild = ($imgState.reason -ne "no_image")
+                $preferPull = ($imgState.reason -ne "source_changed")
                 if ($isRebuild) {
-                    Write-AppLog "【自動更新】コンテナイメージが旧バージョン (理由: $($imgState.reason) / 現: v$($imgState.currentVer)) のため、最新コードで再構築してから再起動します..." "INFO"
+                    Write-AppLog "【自動更新】コンテナイメージが旧バージョン (理由: $($imgState.reason) / 現: v$($imgState.currentVer)) のため、最新イメージを取得・更新してから再起動します..." "INFO"
                 } else {
-                    Write-AppLog "【初回検知】hayamimi コンテナイメージが未構築です。自動ビルド後に起動します..." "INFO"
+                    Write-AppLog "【初回検知】hayamimi コンテナイメージが未取得です。Docker Hub から取得（または自動ビルド）後に起動します..." "INFO"
                 }
-                Invoke-BuildContainerImage -Force $isRebuild -AutoStart $true | Out-Null
+                Invoke-BuildContainerImage -Force $isRebuild -AutoStart $true -PreferPull $preferPull | Out-Null
                 return
             }
             Start-HayamimiContainer
@@ -4057,11 +4058,12 @@ $script:LastBuildLogLineCount = 0
 $script:ProcBuild = $null
 $script:BuildAutoStart = $false
 
-# コンテナイメージのビルド / リビルド関数 (ファイルリダイレクト & タイマー駆動方式)
+# コンテナイメージの取得 / ビルド / リビルド関数 (Docker Hub 優先 + ローカルビルドフォールバック)
 function Invoke-BuildContainerImage {
     param(
         [bool]$Force = $false,
-        [bool]$AutoStart = $false
+        [bool]$AutoStart = $false,
+        [bool]$PreferPull = $true
     )
 
     if (-not $script:WslcCmd) {
@@ -4095,11 +4097,15 @@ function Invoke-BuildContainerImage {
     if ($btnUpdateWsl) { $btnUpdateWsl.IsEnabled = $false }
 
     $script:PendingBuildFingerprint = Get-ContainerSourceFingerprint
-    $actionName = if ($Force) { "リビルド (再構築)" } else { "初回ビルド" }
+    $actionName = if ($Force) { "更新 (リビルド)" } else { "初回取得 / ビルド" }
     Write-AppLog "=========================================="
     Write-AppLog "コンテナイメージの $actionName を開始します..." "INFO"
     Write-AppLog "ビルドディレクトリ: $ProjectRoot" "INFO"
-    Write-AppLog "実行: wslc build -t $ImageName ." "INFO"
+    if ($PreferPull) {
+        Write-AppLog "Docker Hub から事前ビルドイメージ ($ImageName) を取得します (失敗時はローカルビルドへ自動切替)" "INFO"
+    } else {
+        Write-AppLog "実行: wslc build -t $ImageName ." "INFO"
+    }
     Write-AppLog "※ 環境により数分かかります。完了までそのままお待ちください..." "INFO"
 
     $script:BuildAutoStart = $AutoStart
@@ -4111,9 +4117,14 @@ function Invoke-BuildContainerImage {
         }
         [System.IO.File]::WriteAllText($script:BuildLogFile, "# hayamimi build log`r`n", [System.Text.Encoding]::UTF8)
 
+        $cmdInner = if ($PreferPull) {
+            "(`"$script:WslcCmd`" pull $ImageName || `"$script:WslcCmd`" build -t $ImageName .) > `"$script:BuildLogFile`" 2>&1"
+        } else {
+            "`"$script:WslcCmd`" build -t $ImageName . > `"$script:BuildLogFile`" 2>&1"
+        }
         $pinfoBuild = [System.Diagnostics.ProcessStartInfo]::new()
         $pinfoBuild.FileName = "cmd.exe"
-        $pinfoBuild.Arguments = "/d /s /c `"`"$script:WslcCmd`" build -t $ImageName . > `"$script:BuildLogFile`" 2>&1`""
+        $pinfoBuild.Arguments = "/d /s /c `"$cmdInner`""
         $pinfoBuild.WorkingDirectory = $ProjectRoot
         $pinfoBuild.UseShellExecute = $false
         $pinfoBuild.CreateNoWindow = $true
@@ -4910,15 +4921,16 @@ $btnStart.Add_Click({
                 }
             }
 
-            # 3. コンテナイメージの存在・世代確認 (未構築または旧バージョンの場合は自動ビルド/更新して起動)
+            # 3. コンテナイメージの存在・世代確認 (未構築または旧バージョンの場合は自動取得/更新して起動)
             $imgState = Test-ContainerImageUpToDate
             if (-not $imgState.upToDate) {
+                $preferPull = ($imgState.reason -ne "source_changed")
                 if ($imgState.reason -eq "no_image") {
-                    Write-AppLog "【初回検知】hayamimi コンテナイメージが未構築です。自動ビルドを開始します..." "INFO"
-                    Invoke-BuildContainerImage -Force $false -AutoStart $true | Out-Null
+                    Write-AppLog "【初回検知】hayamimi コンテナイメージが未取得です。Docker Hub から取得（または自動ビルド）します..." "INFO"
+                    Invoke-BuildContainerImage -Force $false -AutoStart $true -PreferPull $true | Out-Null
                 } else {
-                    Write-AppLog "【自動更新】コンテナイメージが旧バージョン (理由: $($imgState.reason) / 現: v$($imgState.currentVer)) のため、最新コードで再構築してから起動します..." "INFO"
-                    Invoke-BuildContainerImage -Force $true -AutoStart $true | Out-Null
+                    Write-AppLog "【自動更新】コンテナイメージが旧バージョン (理由: $($imgState.reason) / 現: v$($imgState.currentVer)) のため、最新イメージを取得・更新してから起動します..." "INFO"
+                    Invoke-BuildContainerImage -Force $true -AutoStart $true -PreferPull $preferPull | Out-Null
                 }
                 return
             }
@@ -4962,9 +4974,11 @@ if ($btnRebuild) {
                     }
                 }
             } else {
-                $confirm = Show-AppConfirm -Message "最新のソースコードをコンテナイメージに反映（リビルド）しますか？`r`n`r`n※ 実行には数分かかる場合があります。" -Title "コンテナのリビルド - hayamimi"
+                $confirm = Show-AppConfirm -Message "最新のコンテナイメージを取得・更新（Docker Hub 優先、必要に応じてローカルビルド）しますか？`r`n`r`n※ 実行には数分かかる場合があります。" -Title "コンテナの更新 - hayamimi"
                 if ($confirm -eq [System.Windows.MessageBoxResult]::Yes) {
-                    Invoke-BuildContainerImage -Force $true -AutoStart $false | Out-Null
+                    $imgState = Test-ContainerImageUpToDate
+                    $preferPull = ($imgState.reason -ne "source_changed")
+                    Invoke-BuildContainerImage -Force $true -AutoStart $false -PreferPull $preferPull | Out-Null
                 }
             }
         } catch {
@@ -5399,9 +5413,11 @@ if ($btnUpdateWsl) {
                 Invoke-SetupPythonVenv | Out-Null
             } else {
                 if ($script:WslcBannerAction -eq "BuildImage") {
-                    Invoke-BuildContainerImage -Force $false -AutoStart $false | Out-Null
+                    Invoke-BuildContainerImage -Force $false -AutoStart $false -PreferPull $true | Out-Null
                 } elseif ($script:WslcBannerAction -eq "RebuildImage") {
-                    Invoke-BuildContainerImage -Force $true -AutoStart $false | Out-Null
+                    $imgState = Test-ContainerImageUpToDate
+                    $preferPull = ($imgState.reason -ne "source_changed")
+                    Invoke-BuildContainerImage -Force $true -AutoStart $false -PreferPull $preferPull | Out-Null
                 } else {
                     Invoke-InstallWslContainers | Out-Null
                     Update-EngineBannerState | Out-Null

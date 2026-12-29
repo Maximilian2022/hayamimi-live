@@ -1,5 +1,6 @@
 services:
   hayamimi-cloud:
+    image: madpiero/hayamimi-cloud:latest
     build:
       context: ..
       dockerfile: cloud/Dockerfile
@@ -15,6 +16,12 @@ services:
     volumes:
       - hayamimi_data:/app/data
       - hayamimi_models:/app/models
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8833/login"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
     mem_limit: 3500m
     mem_reservation: 1000m
 

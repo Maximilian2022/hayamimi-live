@@ -65,7 +65,9 @@ def _resolve_safe_user_file(user_dir: str, filename: str) -> str:
 
 def _derive_fernet_key() -> bytes:
     """SESSION_SECRET_KEY から Fernet 用の 32-byte URL-safe base64 鍵を導出する"""
-    secret_bytes = (SESSION_SECRET_KEY or "hayamimi-cloud-default-secret").encode("utf-8")
+    if not SESSION_SECRET_KEY or not SESSION_SECRET_KEY.strip():
+        raise RuntimeError("SESSION_SECRET_KEY must be configured")
+    secret_bytes = SESSION_SECRET_KEY.encode("utf-8")
     dk = hashlib.pbkdf2_hmac("sha256", secret_bytes, _FERNET_KDF_SALT, 100_000, dklen=32)
     return base64.urlsafe_b64encode(dk)
 

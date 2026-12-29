@@ -62,7 +62,9 @@ Hayamimi Live（早耳 Live）は、ローカルで動作するリアルタイ�
 
 ## ドキュメント一覧
 
-- **[MANUAL.md](MANUAL.md)**: OBS の詳細設定、字幕カスタマイズ仕様、YouTube アーカイブからの辞書生成手順、トラブルシューティング、API 一覧をまとめたマニュアルです。
+- **[MANUAL.md](MANUAL.md)**: OBS の詳細設定、字幕カスタマイズ仕様、YouTube アーカイブからの辞書生成手順、トラブルシューティング、API 一覧をまとめたローカル版マニュアルです。
+- **[cloud/MANUAL.md](cloud/MANUAL.md)**: ブラウザ＋OBS だけで使える **Hayamimi Cloud 利用者マニュアル**（Discord ログイン、多言語翻訳、字幕デザイン、OBS ミュート連動、辞書自動生成）です。
+- **[cloud/README.md](cloud/README.md)**: **Hayamimi Cloud 管理者向けデプロイ・運用ガイド**（Docker Hub 事前ビルドイメージ導入、`.env` 設定、Cloudflare Tunnel 連携）。
 - **[ORIGINAL.ja.md](ORIGINAL.ja.md)**: 本ツールの基盤となった音声認識モデルの選定理由、認識精度（CER/WER）ベンチマーク測定結果、技術調査レポートです。
 
 ---

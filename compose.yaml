@@ -1,9 +1,9 @@
 services:
   hayamimi:
+    image: madpiero/hayamimi:latest
     build:
       context: .
       dockerfile: Dockerfile
-    image: hayamimi:latest
     container_name: hayamimi_app
     restart: unless-stopped
     ports:

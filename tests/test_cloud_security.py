@@ -54,8 +54,8 @@ def test_user_session_file_operations_confined_to_user_dir(tmp_path, monkeypatch
     monkeypatch.setattr(sm, "DATA_DIR", str(tmp_path))
     mgr = sm.SessionManager()
 
-    sess = mgr.get_or_create_user("310034034690359308", username="tester")
-    assert sess.user_id == "310034034690359308"
+    sess = mgr.get_or_create_user("100000000000000001", username="tester")
+    assert sess.user_id == "100000000000000001"
     assert sess.obs_token.startswith("obs_sec_")
 
     # 許可外ファイル名やトラバーサルは拒否されること
@@ -85,7 +85,7 @@ def test_user_session_file_operations_confined_to_user_dir(tmp_path, monkeypatch
     assert mgr2.get_user_by_obs_token("obs_sec_fake_token_1234567890") is None
     found = mgr2.get_user_by_obs_token(sess.obs_token)
     assert found is not None
-    assert found.user_id == "310034034690359308"
+    assert found.user_id == "100000000000000001"
 
 
 # ---------------------------------------------------------------------------
@@ -145,11 +145,11 @@ def test_gemini_key_test_endpoint_never_exposes_exception_details(tmp_path, monk
     monkeypatch.setattr(sm, "DATA_DIR", str(tmp_path))
 
     mgr = sm.SessionManager()
-    u_sess = mgr.get_or_create_user("310034034690359308")
+    u_sess = mgr.get_or_create_user("100000000000000001")
     u_sess.save_gemini_key("AIzaSyDummyKeyForTest")
 
     monkeypatch.setattr(gw, "session_manager", mgr)
-    monkeypatch.setattr(gw, "get_current_user", lambda req: {"id": "310034034690359308"})
+    monkeypatch.setattr(gw, "get_current_user", lambda req: {"id": "100000000000000001"})
 
     # 内部パスやシークレットを含む例外を発生させるスタブ
     def _make_failing_genai(exc_to_raise: Exception):
@@ -203,3 +203,62 @@ def test_gemini_key_test_endpoint_never_exposes_exception_details(tmp_path, monk
     assert res3["ok"] is False
     assert "internal-proj-123" not in res3["error"]
     assert "クォータ" in res3["error"]
+
+
+# ---------------------------------------------------------------------------
+# Hardcoded secret / Discord ID 排除の回帰テスト
+# ---------------------------------------------------------------------------
+
+
+def test_cloud_config_has_no_hardcoded_secrets_or_ids(monkeypatch):
+    import importlib.util
+
+    config_path = ROOT_DIR / "cloud" / "config.py"
+    src = config_path.read_text(encoding="utf-8")
+    for forbidden in (
+        "N35VUnX",
+        "hayamimi-cloud-secret-salt",
+        "hayamimi-cloud-default-secret",
+        "310034034690359308",
+        "386456746149019649",
+        "1567350238870773811",
+        "1569179545062608976",
+    ):
+        assert forbidden not in src, f"Hardcoded value remained in cloud/config.py: {forbidden}"
+
+    sm_src = (ROOT_DIR / "cloud" / "session_manager.py").read_text(encoding="utf-8")
+    assert "hayamimi-cloud-default-secret" not in sm_src
+
+    for var in (
+        "HAYAMIMI_BASE_URL",
+        "BASE_URL",
+        "HAYAMIMI_PORT",
+        "PORT",
+        "HAYAMIMI_HOST",
+        "HOST",
+        "DISCORD_CLIENT_ID",
+        "DISCORD_CLIENT_SECRET",
+        "DISCORD_REDIRECT_URI",
+        "SESSION_SECRET_KEY",
+        "ALLOWED_DISCORD_IDS",
+        "ADMIN_DISCORD_ID",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    # .env が存在するローカル開発環境でも環境変数未設定時の既定挙動を検証するため存在チェックのみ回避
+    monkeypatch.setattr(os.path, "isfile", lambda p: False if str(p).endswith(".env") else os.path.exists(p))
+
+    spec = importlib.util.spec_from_file_location("cloud_config_clean_test", str(config_path))
+    mod1 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod1)
+
+    mod2 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod2)
+
+    assert mod1.DISCORD_CLIENT_ID == ""
+    assert mod1.DISCORD_CLIENT_SECRET == ""
+    assert mod1.ALLOWED_DISCORD_IDS == set()
+    assert mod1.ADMIN_DISCORD_ID == ""
+    assert len(mod1.SESSION_SECRET_KEY) >= 32
+    assert mod1.SESSION_SECRET_KEY != mod2.SESSION_SECRET_KEY
+
